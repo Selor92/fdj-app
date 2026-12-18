@@ -1,6 +1,7 @@
 # Guide : mise en place du socle serveur FDJ (VPS Infomaniak)
 
 VPS : Ubuntu 26.04 LTS, nommé `fdjevents`. Hypothèse à confirmer : accès SSH par clé avec l'utilisateur initial (`ubuntu`).
+Disques : système 20 Go (`/`), données 250 Go (`/mnt/data`).
 Durée estimée : 45 minutes. Chaque étape se vérifie avant de passer à la suivante.
 
 ## 0. Avant de commencer (Manager Infomaniak + DNS)
@@ -28,7 +29,9 @@ sudo bash /opt/fdj/serveur/scripts/02-installer-docker.sh fdj
 sudo chown -R fdj:fdj /opt/fdj
 exit   # puis se reconnecter en fdj
 ```
-Vérification : `docker run --rm hello-world`.
+Le script place toutes les données Docker sur le second disque (`/mnt/data/docker`), car le disque système ne fait que 20 Go. Il s'arrête si `/mnt/data` n'est pas monté ou absent de `/etc/fstab`.
+
+Vérification : `docker run --rm hello-world`, puis `docker info --format '{{.DockerRootDir}}'` doit afficher `/mnt/data/docker`.
 
 Note : Docker contourne UFW pour les ports publiés. C'est pour ça que seul Caddy publie des ports (80/443) ; MariaDB et Garage restent sur un réseau interne.
 

@@ -14,11 +14,31 @@ echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.
 apt-get update
 apt-get -y install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 
-# Journaux Docker limités en taille
+# Le disque système ne fait que 20 Go : toutes les données Docker (images, volumes
+# MariaDB et Garage) vont sur le second disque monté sur $DATA.
+DATA="${DATA:-/mnt/data}"
+mountpoint -q "$DATA" || { echo "$DATA n'est pas monté, arrêt."; exit 1; }
+grep -qs " $DATA " /etc/fstab || { echo "$DATA absent de /etc/fstab : il ne sera pas remonté au redémarrage, arrêt."; exit 1; }
+install -d -m 710 "$DATA/docker"
+
+systemctl stop docker docker.socket
 cat > /etc/docker/daemon.json <<CONF
-{ "log-driver": "json-file", "log-opts": { "max-size": "10m", "max-file": "3" } }
+{
+  "data-root": "$DATA/docker",
+  "log-driver": "json-file",
+  "log-opts": { "max-size": "10m", "max-file": "3" }
+}
 CONF
-systemctl restart docker
+# Docker attend que le disque de données soit monté avant de démarrer
+install -d /etc/systemd/system/docker.service.d
+cat > /etc/systemd/system/docker.service.d/data.conf <<CONF
+[Unit]
+RequiresMountsFor=$DATA
+CONF
+systemctl daemon-reload
+rm -rf /var/lib/docker
+systemctl start docker
+echo "Dossier des données Docker : $(docker info --format '{{.DockerRootDir}}')"
 usermod -aG docker "$UTILISATEUR"
 docker version --format 'Docker {{.Server.Version}}'
 docker compose version

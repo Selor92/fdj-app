@@ -8,7 +8,7 @@
 set -euo pipefail
 set -a; . /etc/fdj-sauvegarde.env; set +a
 DIR=/opt/fdj/serveur
-DUMP=/var/backups/fdj
+DUMP=/mnt/data/sauvegardes
 mkdir -p "$DUMP"; chmod 700 "$DUMP"
 
 cd "$DIR"
