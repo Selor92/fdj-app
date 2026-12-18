@@ -104,8 +104,8 @@ aside.antenne h2 { margin: 0; }
 .vide { color: var(--doux); padding: 2rem; text-align: center; }
 ul.grille { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: .9rem; }
 ul.grille li { display: flex; flex-direction: column; gap: .35rem; }
-.carte-media { display: flex; flex-direction: column; gap: .3rem; text-align: left; background: var(--carte); border: 1px solid var(--bord); padding: .5rem; color: var(--texte); font-weight: 400; }
-.carte-media:hover:not(:disabled) { background: #243149; border-color: var(--accent); }
+.carte-media { display: flex; flex-direction: column; gap: .3rem; text-align: left; background: var(--carte); border: 1px solid var(--bord); padding: .5rem; color: var(--texte); font-weight: 400; border-radius: 6px; }
+.carte-media:hover { border-color: var(--accent); }
 .vignette { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: #000; border-radius: 4px; display: block; }
 .vignette.vide { display: grid; place-items: center; color: var(--doux); font-size: .8rem; }
 .vignette.son { font-size: 2.2rem; color: #8fbaff; }
