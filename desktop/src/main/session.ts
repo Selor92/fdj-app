@@ -161,6 +161,10 @@ export class Session {
     return this.client.json<T>(methode, chemin, corps, await this.jeton());
   }
 
+  async envoyer<T>(chemin: string, corps: Readable, mime: string): Promise<T> {
+    return this.client.envoyer<T>(chemin, corps, mime, await this.jeton());
+  }
+
   async telecharger(chemin: string): Promise<Readable> {
     return this.client.flux(chemin, await this.jeton());
   }
