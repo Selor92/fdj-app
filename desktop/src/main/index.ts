@@ -10,6 +10,7 @@ import { CATALOGUES_DEFAUT, catalogueValide, migrerPlaylists, migrerTextes } fro
 import { CacheMedias, FichierChiffre } from './cache.js';
 import { ClientApi, ErreurApi, ErreurReseau, normaliserServeur } from './client.js';
 import { Coffre, SERVEUR_DEFAUT } from './coffre.js';
+import { FileEnvois } from './envois.js';
 import { LecteurPlaylist } from './lecteur.js';
 import { CollectionEquipe, type Envoi, type Rapport, type Transport } from './equipe.js';
 import { ETAT_MAJ_INITIAL, MisesAJour } from './miseAJour.js';
@@ -39,6 +40,25 @@ let consoleFenetre: BrowserWindow | null = null;
 let coffre: Coffre;
 let session: Session;
 let cache: CacheMedias | null = null;
+/** Fichiers que ce poste vient d'envoyer : copiés dans le cache depuis le disque au lieu d'être retéléchargés. */
+const fichiersEnvoyes = new Map<string, string>();
+let synchroDemandee = false;
+const envois = new FileEnvois({
+  lire: (chemin) => createReadStream(chemin),
+  envoyer: (f, flux, signal) => session.envoyer<Media>(
+    `/medias?${new URLSearchParams({ titre: f.nom.replace(/\.[^.]+$/, ''), nom: f.nom })}`, flux, f.mime!, signal),
+  apresEnvoi: (media, f) => {
+    fichiersEnvoyes.set(media.id, f.chemin);
+    void synchroniser();
+  },
+  publier: (liste) => envoyerConsole('console:envois', liste),
+  messageErreur: (e) => {
+    if (e instanceof ErreurReseau) return 'Connexion au serveur perdue pendant l’envoi. Vérifie internet puis clique sur Réessayer.';
+    if (e instanceof ErreurApi && e.statut === 413) return 'Fichier trop gros (4 Go maximum).';
+    if (e instanceof ErreurApi && e.statut === 401) return 'Session expirée : reconnecte-toi puis réessaie.';
+    return (e as Error).message || 'Erreur inconnue.';
+  },
+});
 let sortie: GestionSortie;
 let lecteur: LecteurPlaylist;
 let compositions: FichierChiffre<Composition[]> | null = null;
@@ -207,6 +227,8 @@ function migrerAnciensTextes(chemin: string, cle: Buffer): void {
 }
 
 function fermerDonnees(): void {
+  envois.annulerTout();
+  envois.vider();
   lecteur.arreter();
   compositions = null;
   equipe = null;
@@ -236,6 +258,8 @@ function posteRevoque(): void {
 let synchroEnCours: Promise<void> | null = null;
 
 async function synchroniser(): Promise<void> {
+  // Une synchro déjà lancée n'a peut-être pas vu le dernier média envoyé : on en refait une juste après.
+  if (synchroEnCours) synchroDemandee = true;
   synchroEnCours ??= (async () => {
     if (!cache) return;
     publierEtat({ synchro: { ...etat.synchro, enCours: true, fait: 0, total: 0, erreur: null } });
@@ -245,9 +269,18 @@ async function synchroniser(): Promise<void> {
       // Users : le serveur ne renvoie que le publié. Admins : tout, privé compris (tag dans la console).
       const publies = await session.appel<Media[]>('GET', '/medias');
       const c = cache;
-      const r = await c.synchroniser(publies, (m) => session.telecharger(`/medias/${m.id}/fichier`), (p) => {
+      const telecharger = (m: Media) => {
+        const local = fichiersEnvoyes.get(m.id);
+        return Promise.resolve(local && existsSync(local) ? createReadStream(local) : session.telecharger(`/medias/${m.id}/fichier`));
+      };
+      let premier = true;
+      const r = await c.synchroniser(publies, telecharger, (p) => {
+        // Le catalogue est à jour dès le début : les nouveaux médias s'affichent tout de suite.
+        if (premier) envoyerConsole('console:catalogue', null);
+        premier = false;
         publierEtat({ synchro: { ...etat.synchro, enCours: true, fait: p.fait, total: p.total } });
       });
+      for (const m of publies) fichiersEnvoyes.delete(m.id);
       const derniere = new Date().toISOString();
       coffre.ecrire({ ...coffre.lire(), derniereSynchro: derniere });
       publierEtat({
@@ -265,7 +298,13 @@ async function synchroniser(): Promise<void> {
     } finally {
       envoyerConsole('console:catalogue', null);
     }
-  })().finally(() => { synchroEnCours = null; });
+  })().finally(() => {
+    synchroEnCours = null;
+    if (synchroDemandee) {
+      synchroDemandee = false;
+      void synchroniser();
+    }
+  });
   return synchroEnCours;
 }
 
@@ -409,32 +448,19 @@ function brancherIpc(): void {
       properties: ['openFile', 'multiSelections'],
       filters: [{ name: 'Images, vidéos et sons', extensions: Object.keys(MIME_PAR_EXTENSION) }],
     });
-    if (choix.canceled) return { ajoutes: 0, erreurs: [] };
-    const erreurs: string[] = [];
-    let ajoutes = 0;
-    for (const [i, chemin] of choix.filePaths.entries()) {
-      const nom = basename(chemin);
-      const mime = MIME_PAR_EXTENSION[extname(chemin).slice(1).toLowerCase()];
-      try {
-        if (!mime) throw new Error('format non pris en charge');
-        const taille = statSync(chemin).size;
-        let envoye = 0;
-        const flux = createReadStream(chemin);
-        flux.on('data', (m) => {
-          envoye += m.length;
-          envoyerConsole('console:envoi', { fichier: nom, index: i, total: choix.filePaths.length, progression: taille ? envoye / taille : 1 });
-        });
-        const titre = nom.replace(/\.[^.]+$/, '');
-        await session.envoyer(`/medias?${new URLSearchParams({ titre, nom })}`, flux, mime);
-        ajoutes++;
-      } catch (e) {
-        erreurs.push(`${nom} : ${(e as Error).message}`);
-      }
-    }
-    envoyerConsole('console:envoi', null);
-    await synchroniser();
-    return { ajoutes, erreurs };
+    if (choix.canceled) return 0;
+    envois.ajouter(choix.filePaths.map((chemin) => ({
+      chemin,
+      nom: basename(chemin),
+      taille: statSync(chemin).size,
+      mime: MIME_PAR_EXTENSION[extname(chemin).slice(1).toLowerCase()] ?? null,
+    })));
+    return choix.filePaths.length;
   }));
+  gerer('envois', () => envois.liste());
+  gerer('annulerEnvoi', (id: string) => envois.annuler(String(id)));
+  gerer('reessayerEnvoi', (id: string) => envois.reessayer(String(id)));
+  gerer('viderEnvois', () => envois.vider());
   gerer('publierMedia', (id: string, publie: boolean) => resultat(async () => {
     if (!estAdmin()) throw new Error('Réservé aux Admins.');
     await session.appel('PATCH', `/medias/${encodeURIComponent(id)}`, { publie: !!publie });

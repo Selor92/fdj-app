@@ -1,6 +1,7 @@
 // Médiathèque : médias publiés par les Admins et synchronisés sur ce poste.
-import { useEffect, useMemo, useState } from 'react';
-import type { EtatEnvoi, MediaLocal, TypeMedia } from '../../shared/types';
+import { useMemo, useState } from 'react';
+import type { MediaLocal, TypeMedia } from '../../shared/types';
+import { PanneauEnvois } from './Envois';
 import type { Donnees } from './Principal';
 import { fdj, tailleLisible } from './outils';
 
@@ -21,9 +22,7 @@ export function Mediatheque({ d }: { d: Donnees }) {
   const [recherche, setRecherche] = useState('');
   const [boucle, setBoucle] = useState(true);
   const [statut, setStatut] = useState<'' | 'publie' | 'prive'>('');
-  const [envoi, setEnvoi] = useState<EtatEnvoi | null>(null);
   const [occupe, setOccupe] = useState<string | null>(null);
-  useEffect(() => fdj().surEnvoi(setEnvoi), []);
   const liste = useMemo(() => {
     const q = recherche.trim().toLowerCase();
     return d.medias
@@ -41,11 +40,7 @@ export function Mediatheque({ d }: { d: Donnees }) {
       setOccupe(null);
     }
   };
-  const ajouter = () => action('ajout', async () => {
-    const r = await fdj().ajouterMedias();
-    if (r.ok && r.valeur.erreurs.length) d.signaler(`Non ajoutés : ${r.valeur.erreurs.join(' ; ')}`);
-    return r;
-  });
+  const ajouter = () => action('ajout', () => fdj().ajouterMedias());
 
   const diffuser = async (m: MediaLocal) => {
     if (!m.disponible) return d.signaler('Ce média n’est pas encore téléchargé sur le poste.');
@@ -74,13 +69,10 @@ export function Mediatheque({ d }: { d: Donnees }) {
       {d.admin && (
         <div className="bandeau-admin">
           <button type="button" className="petit" disabled={occupe === 'ajout'} onClick={() => void ajouter()}>+ Ajouter des médias</button>
-          <span className="doux petit-texte">
-            {envoi
-              ? `Envoi de « ${envoi.fichier} » (${envoi.index + 1}/${envoi.total}) : ${Math.round(envoi.progression * 100)} %`
-              : 'Un média ajouté reste privé (visible des Admins seulement) jusqu’à sa publication.'}
-          </span>
+          <span className="doux petit-texte">Un média ajouté reste privé (visible des Admins seulement) jusqu’à sa publication. Tu peux continuer à travailler pendant l’envoi.</span>
         </div>
       )}
+      {d.admin && <PanneauEnvois />}
       {!d.medias.length && (
         <p className="vide">Aucun média sur ce poste. Les médias publiés par un administrateur dans le portail web arrivent ici à la synchronisation.</p>
       )}

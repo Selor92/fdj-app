@@ -248,3 +248,23 @@ progress.progression { width: 100%; height: 12px; accent-color: var(--accent); }
 .onglet-edition input { width: 180px; padding: .35rem .5rem; }
 .liste-laterale li button .pastille { margin-left: .3rem; }
 .ligne .espace { flex: 1; }
+
+/* Envois de médias */
+.panneau-envois { margin-bottom: 1rem; padding: .8rem 1rem; background: var(--panneau); border: 1px solid var(--accent); border-radius: var(--rayon); }
+.panneau-envois.fini { border-color: var(--ok); }
+.panneau-envois.echec { border-color: var(--danger); }
+.panneau-envois ul { list-style: none; margin: .6rem 0 0; padding: 0; display: grid; gap: .5rem; max-height: 40vh; overflow: auto; }
+.envois-entete { display: flex; align-items: center; gap: .8rem; }
+.envois-entete strong { flex: 1; }
+.envoi { padding: .5rem .7rem; background: var(--carte); border-radius: 6px; display: grid; gap: .35rem; }
+.envoi-tete { display: flex; align-items: center; gap: .6rem; }
+.envoi-nom { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.envoi.termine, .envoi.annule { opacity: .75; }
+.envoi-erreur { color: #ff9b9e; font-size: .85rem; }
+.pastille.envoi-attente, .pastille.envoi-annule { background: #243149; color: var(--doux); }
+.pastille.envoi-envoi, .pastille.envoi-finalisation { background: #172d4d; color: #8fbaff; }
+.pastille.envoi-termine { background: #15301f; color: var(--ok); }
+.pastille.envoi-erreur { background: #3d1719; color: #ff9b9e; }
+.indicateur-envois { background: #172d4d; color: #8fbaff; border-color: #2a4a78; padding: .25rem .7rem; font-size: .8rem; border-radius: 999px; }
+.indicateur-envois:hover:not(:disabled) { background: #1f3a63; }
+.indicateur-envois.echec { background: #3d1719; color: #ff9b9e; border-color: #6b2a2d; }

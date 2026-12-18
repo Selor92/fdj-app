@@ -24,6 +24,10 @@ const api: ApiConsole = {
   continuerSansMiseAJour: appel('continuerSansMiseAJour') as ApiConsole['continuerSansMiseAJour'],
   catalogue: appel('catalogue') as ApiConsole['catalogue'],
   ajouterMedias: appel('ajouterMedias') as ApiConsole['ajouterMedias'],
+  envois: appel('envois') as ApiConsole['envois'],
+  annulerEnvoi: appel('annulerEnvoi') as ApiConsole['annulerEnvoi'],
+  reessayerEnvoi: appel('reessayerEnvoi') as ApiConsole['reessayerEnvoi'],
+  viderEnvois: appel('viderEnvois') as ApiConsole['viderEnvois'],
   publierMedia: appel('publierMedia') as ApiConsole['publierMedia'],
   supprimerMedia: appel('supprimerMedia') as ApiConsole['supprimerMedia'],
   compositions: appel('compositions') as ApiConsole['compositions'],
@@ -53,7 +57,7 @@ const api: ApiConsole = {
   surSortie: abonnement('console:sortie'),
   surPlaylist: abonnement('console:playlist'),
   surCatalogue: abonnement('console:catalogue'),
-  surEnvoi: abonnement('console:envoi'),
+  surEnvois: abonnement('console:envois'),
 };
 
 contextBridge.exposeInMainWorld('fdj', api);

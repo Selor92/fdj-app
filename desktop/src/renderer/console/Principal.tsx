@@ -1,6 +1,7 @@
 // Console de l'animateur : bandeau d'état, onglets de contenus, panneau « Antenne ».
 import { useCallback, useEffect, useState } from 'react';
 import type { Catalogue, Composition, EtatApp, EtatLecture, EtatPlaylist, EtatSortie, MediaLocal, Playlist } from '../../shared/types';
+import { IndicateurEnvois } from './Envois';
 import { duree, fdj, heure } from './outils';
 import { Mediatheque } from './Mediatheque';
 import { Plateau } from './Plateau';
@@ -11,7 +12,7 @@ const ROLES = { super_admin: 'Super Admin', admin: 'Admin', user: 'User' } as co
 type Onglet = 'thematiques' | 'medias' | 'sequences' | 'jeux' | 'utilitaires';
 /** Le menu du haut reprend celui de l'ancienne app. */
 const ONGLETS: [Onglet, string][] = [
-  ['thematiques', 'Thématiques'], ['medias', 'Médiathèque'], ['sequences', 'Séquences'], ['jeux', 'Jeux'], ['utilitaires', 'Utilitaires'],
+  ['medias', 'Médiathèque'], ['thematiques', 'Thématiques'], ['sequences', 'Séquences'], ['jeux', 'Jeux'], ['utilitaires', 'Utilitaires'],
 ];
 
 export interface Donnees {
@@ -74,6 +75,7 @@ export function Principal({ etat }: { etat: EtatApp }) {
           ))}
         </nav>
         <div className="etat-reseau">
+          {admin && <IndicateurEnvois ouvrir={() => { setOnglet('medias'); setEdition(null); }} />}
           <span className={`pastille ${etat.enLigne ? 'ok' : 'alerte'}`}>{etat.enLigne ? 'En ligne' : 'Hors ligne'}</span>
           <span className="doux" title={s.erreur ?? undefined}>
             {s.enCours ? `Synchronisation… ${s.total ? `${s.fait}/${s.total}` : ''}` : `Synchro : ${heure(s.derniere)}`}

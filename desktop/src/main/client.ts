@@ -59,7 +59,7 @@ export class ClientApi {
   }
 
   /** Envoi d'un fichier en flux (médiathèque des Admins). */
-  async envoyer<T>(chemin: string, corps: Readable, mime: string, jeton: string): Promise<T> {
+  async envoyer<T>(chemin: string, corps: Readable, mime: string, jeton: string, signal?: AbortSignal): Promise<T> {
     let r: Response;
     try {
       r = await this.fetcher(`${this.serveur()}${chemin}`, {
@@ -68,8 +68,10 @@ export class ClientApi {
         headers: { authorization: `Bearer ${jeton}`, 'content-type': mime, 'user-agent': this.agent },
         body: Readable.toWeb(corps) as ReadableStream,
         duplex: 'half',
+        signal,
       } as RequestInit);
-    } catch {
+    } catch (e) {
+      if (signal?.aborted) throw e;
       throw new ErreurReseau();
     }
     if (!r.ok) {

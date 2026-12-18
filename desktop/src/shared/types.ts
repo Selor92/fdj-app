@@ -264,7 +264,12 @@ export interface ApiConsole {
   continuerSansMiseAJour(): Promise<void>;
   catalogue(): Promise<MediaLocal[]>;
   /** Admins : choisir des fichiers sur le PC et les envoyer dans la médiathèque (privés). */
-  ajouterMedias(): Promise<Resultat<{ ajoutes: number; erreurs: string[] }>>;
+  /** Ouvre le choix de fichiers et les met dans la file d'envoi. Renvoie le nombre ajouté. */
+  ajouterMedias(): Promise<Resultat<number>>;
+  envois(): Promise<EnvoiMedia[]>;
+  annulerEnvoi(id: string): Promise<void>;
+  reessayerEnvoi(id: string): Promise<void>;
+  viderEnvois(): Promise<void>;
   publierMedia(id: string, publie: boolean): Promise<Resultat<null>>;
   supprimerMedia(id: string): Promise<Resultat<null>>;
 
@@ -300,15 +305,25 @@ export interface ApiConsole {
   surSortie(fn: (e: EtatSortie) => void): () => void;
   surPlaylist(fn: (e: EtatPlaylist | null) => void): () => void;
   surCatalogue(fn: () => void): () => void;
-  surEnvoi(fn: (e: EtatEnvoi | null) => void): () => void;
+  surEnvois(fn: (liste: EnvoiMedia[]) => void): () => void;
 }
 
-export interface EtatEnvoi {
-  fichier: string;
-  index: number;
-  total: number;
-  /** Part envoyée du fichier courant, de 0 à 1. */
-  progression: number;
+export type PhaseEnvoi = 'attente' | 'envoi' | 'finalisation' | 'termine' | 'erreur' | 'annule';
+
+/** Un fichier de la file d'envoi vers le VPS (Admins). */
+export interface EnvoiMedia {
+  id: string;
+  nom: string;
+  taille: number;
+  phase: PhaseEnvoi;
+  /** Octets déjà partis. */
+  envoye: number;
+  /** Octets par seconde (moyenne des dernières secondes). */
+  debit: number;
+  /** Temps restant estimé, en secondes. */
+  restantS: number | null;
+  message: string | null;
+  mediaId: string | null;
 }
 
 /** API exposée à la fenêtre de sortie (window.sortie). */
