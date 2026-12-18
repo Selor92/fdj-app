@@ -12,7 +12,7 @@ const ROLES = { super_admin: 'Super Admin', admin: 'Admin', user: 'User' } as co
 type Onglet = 'thematiques' | 'medias' | 'sequences' | 'jeux' | 'utilitaires';
 /** Le menu du haut reprend celui de l'ancienne app. */
 const ONGLETS: [Onglet, string][] = [
-  ['medias', 'Médiathèque'], ['thematiques', 'Thématiques'], ['sequences', 'Séquences'], ['jeux', 'Jeux'], ['utilitaires', 'Utilitaires'],
+  ['medias', 'Médiathèque'], ['thematiques', 'Création'], ['sequences', 'Séquences'], ['jeux', 'Jeux'], ['utilitaires', 'Utilitaires'],
 ];
 
 export interface Donnees {

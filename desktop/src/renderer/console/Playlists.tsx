@@ -156,7 +156,7 @@ export function Playlists({ d, selection, setSelection }: { d: Donnees; selectio
             <div className="ligne">
               <select value={ajout} onChange={(e) => setAjout(e.target.value)} aria-label="Élément à ajouter">
                 <option value="">Ajouter un élément…</option>
-                <optgroup label="Scènes (Thématiques)">{scenes.map((c) => <option key={c.id} value={`composition:${c.id}`}>{nomCatalogue(c.catalogue)} · {c.titre}</option>)}</optgroup>
+                <optgroup label="Scènes (Création)">{scenes.map((c) => <option key={c.id} value={`composition:${c.id}`}>{nomCatalogue(c.catalogue)} · {c.titre}</option>)}</optgroup>
                 <optgroup label="Médias">{visuels.map((m) => <option key={m.id} value={`media:${m.id}`}>{m.titre}</option>)}</optgroup>
               </select>
               <button type="button" className="secondaire petit" disabled={!ajout} onClick={ajouter}>Ajouter</button>
