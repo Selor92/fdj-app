@@ -13,10 +13,8 @@
 
 {$DOMAINE_PRINCIPAL} {
 	import securite
-	# Tant que l'API n'existe pas, on répond simplement "ok".
-	respond /sante "ok" 200
-	# reverse_proxy api:3000   <- à activer à l'étape 2
-	respond 404
+	# Toutes les requêtes vont à l'API (qui répond aussi à /sante).
+	reverse_proxy api:3000
 }
 
 {$DOMAINE_S3} {

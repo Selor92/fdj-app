@@ -128,6 +128,29 @@ echo '15 3 * * * root bash /opt/fdj/serveur/scripts/sauvegarde.sh >> /var/log/fd
 Tester une restauration une fois par NAS :
 `sudo bash -c 'set -a; . /etc/fdj-sauvegarde/nas-anthony.env; restic snapshots; restic restore latest --target /mnt/data/test-restore'`
 
+## 7. Démarrer l'API
+L'API gère les comptes, la double authentification, les postes desktop et le journal d'audit.
+```
+cd /opt/fdj/serveur
+git -C /opt/fdj pull
+bash scripts/03-preparer-secrets.sh      # ajoute les nouveaux secrets de l'API, ne touche pas aux anciens
+docker compose exec garage /garage key info fdj-api --show-secret   # affiche Key ID et Secret key
+nano .env                                # coller le Key ID après S3_CLE_ID=
+nano secrets/s3_secret.txt               # coller le Secret key (une seule ligne)
+docker compose up -d --build
+docker compose restart caddy             # recharge le Caddyfile qui envoie maintenant tout vers l'API
+docker compose ps                        # api doit être "healthy"
+curl https://fdjevents.tonylejuez.com/sante/detail   # {"base":"ok","stockage":"ok"}
+```
+Copie aussi `secrets/api_jwt.txt` et `secrets/api_chiffrement.txt` dans ton gestionnaire de mots de passe : sans la clé de chiffrement, les doubles authentifications déjà configurées seraient à refaire.
+
+Créer le premier Super Admin (le mot de passe temporaire s'affiche une seule fois) :
+```
+docker compose exec api node dist/cli.js creer-super-admin ton-email@exemple.fr "Ton Nom"
+```
+
+Mise à jour de l'API par la suite : `git -C /opt/fdj pull` puis `docker compose up -d --build` dans `/opt/fdj/serveur`.
+
 ## Ce qui vient ensuite
-- Étape 2 : API Node.js/TypeScript (comptes Super Admin / Admin / User, MFA, enrôlement des postes), branchée dans `docker-compose.yml` et le `Caddyfile` (lignes déjà prévues en commentaire).
+- Portail web (connexion, QR code de double authentification, gestion des comptes et des postes).
 - Plus tard : supervision (alertes disque, certificats, sauvegardes).
