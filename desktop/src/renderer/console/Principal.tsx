@@ -15,6 +15,8 @@ export interface Donnees {
   playlists: Playlist[];
   recharger: () => Promise<void>;
   signaler: (m: string) => void;
+  /** Admin ou Super Admin : voit le privé, ajoute, publie. */
+  admin: boolean;
 }
 
 export function Principal({ etat }: { etat: EtatApp }) {
@@ -40,7 +42,8 @@ export function Principal({ etat }: { etat: EtatApp }) {
     return () => clearTimeout(t);
   }, [alerte]);
 
-  const donnees: Donnees = { medias, textes, playlists, recharger, signaler: setAlerte };
+  const admin = etat.utilisateur?.role === 'admin' || etat.utilisateur?.role === 'super_admin';
+  const donnees: Donnees = { medias, textes, playlists, recharger, signaler: setAlerte, admin };
   const s = etat.synchro;
 
   return (

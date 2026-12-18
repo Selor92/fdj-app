@@ -12,6 +12,8 @@ export interface Media {
   nomFichier: string;
   taille: number;
   sha256: string;
+  /** Visible des Users (les Admins voient aussi les médias privés). */
+  publie: boolean;
   modifieLe: string;
 }
 
@@ -147,6 +149,10 @@ export interface ApiConsole {
   deconnexion(): Promise<void>;
   synchroniser(): Promise<void>;
   catalogue(): Promise<MediaLocal[]>;
+  /** Admins : choisir des fichiers sur le PC et les envoyer dans la médiathèque (privés). */
+  ajouterMedias(): Promise<Resultat<{ ajoutes: number; erreurs: string[] }>>;
+  publierMedia(id: string, publie: boolean): Promise<Resultat<null>>;
+  supprimerMedia(id: string): Promise<Resultat<null>>;
 
   textes(): Promise<Texte[]>;
   enregistrerTexte(t: Texte): Promise<void>;
@@ -172,6 +178,15 @@ export interface ApiConsole {
   surSortie(fn: (e: EtatSortie) => void): () => void;
   surPlaylist(fn: (e: EtatPlaylist | null) => void): () => void;
   surCatalogue(fn: () => void): () => void;
+  surEnvoi(fn: (e: EtatEnvoi | null) => void): () => void;
+}
+
+export interface EtatEnvoi {
+  fichier: string;
+  index: number;
+  total: number;
+  /** Part envoyée du fichier courant, de 0 à 1. */
+  progression: number;
 }
 
 /** API exposée à la fenêtre de sortie (window.sortie). */

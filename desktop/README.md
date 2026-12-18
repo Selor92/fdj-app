@@ -10,6 +10,7 @@ Application Windows (Electron + React) installée sur les PC des tournées. Elle
 - **Diffusion** : fenêtre de sortie plein écran sur le 2e écran (scène 1920×1080 avec bandes noires si besoin), fondu entre deux contenus, vidéo en boucle ou non, lecture/pause, position, volume, sons (jingles) par-dessus l'image, bouton **Noir**. Un seul écran : la sortie s'ouvre en fenêtre pour préparer.
 - **Outil texte** : texte multi-ligne, police, taille, couleurs, alignement, position, gras/italique/ombre, sur fond uni ou sur une image/vidéo de la médiathèque (composite), avec aperçu exact.
 - **Playlists** : enchaînement de médias et de textes (durée par image/texte, vidéos jusqu'à la fin), boucle, précédent/suivant.
+- **Admins et Super Admins** : voient aussi les médias privés (tag Publié / Privé) et gèrent la médiathèque depuis l'app : **Ajouter des médias** (envoyés privés), **Publier**, **Dépublier**, **Supprimer**. Les Users ne voient que le publié.
 - Textes et playlists sont propres à chaque utilisateur sur le poste, et chiffrés.
 - **Poste révoqué** dans le portail : à la connexion suivante, l'app efface tout le contenu local et redemande un code.
 

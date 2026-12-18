@@ -9,7 +9,7 @@ import { CacheMedias, FichierChiffre } from '../src/main/cache';
 import { lirePortion } from '../src/main/chiffrement';
 
 function media(id: string, contenu: Buffer, type: Media['type'] = 'image'): Media {
-  return { id, titre: `Média ${id}`, type, mime: 'image/png', nomFichier: `${id}.png`, taille: contenu.length, sha256: createHash('sha256').update(contenu).digest('hex'), modifieLe: new Date().toISOString() };
+  return { id, titre: `Média ${id}`, type, mime: 'image/png', nomFichier: `${id}.png`, taille: contenu.length, sha256: createHash('sha256').update(contenu).digest('hex'), publie: true, modifieLe: new Date().toISOString() };
 }
 
 describe('cache des médias', () => {

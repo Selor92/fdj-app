@@ -1,8 +1,8 @@
 // Processus principal de l'app des postes FDJ Events.
-import { app, BrowserWindow, ipcMain, Menu, net, powerSaveBlocker, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, powerSaveBlocker, type IpcMainInvokeEvent } from 'electron';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdirSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { createReadStream, mkdirSync, rmSync, statSync } from 'node:fs';
+import { basename, extname, join } from 'node:path';
 import type {
   CommandeSortie, EtatApp, EtatLecture, EtatPlaylist, Media, Playlist, Resultat, Scene, Source, Texte,
 } from '../shared/types.js';
@@ -14,6 +14,12 @@ import { brancherProtocole, declarerSchema, urlMedia } from './protocole.js';
 import { securiserFenetre } from './securite.js';
 import { estPosteRevoque, Session } from './session.js';
 import { GestionSortie } from './sortie.js';
+
+/** Formats acceptés par la médiathèque (comme l'API). */
+const MIME_PAR_EXTENSION: Record<string, string> = {
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif',
+  mp4: 'video/mp4', webm: 'video/webm', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', ogg: 'audio/ogg',
+};
 
 const DOSSIER_RENDU = join(__dirname, 'renderer');
 // Vérification légère (liste des médias) ; seuls les fichiers nouveaux sont téléchargés.
@@ -116,7 +122,8 @@ async function synchroniser(): Promise<void> {
     if (!cache) return;
     publierEtat({ synchro: { ...etat.synchro, enCours: true, fait: 0, total: 0, erreur: null } });
     try {
-      const publies = await session.appel<Media[]>('GET', '/medias?publies=1');
+      // Users : le serveur ne renvoie que le publié. Admins : tout, privé compris (tag dans la console).
+      const publies = await session.appel<Media[]>('GET', '/medias');
       const c = cache;
       const r = await c.synchroniser(publies, (m) => session.telecharger(`/medias/${m.id}/fichier`), (p) => {
         publierEtat({ synchro: { ...etat.synchro, enCours: true, fait: p.fait, total: p.total } });
@@ -262,6 +269,53 @@ function brancherIpc(): void {
 
   gerer('synchroniser', () => synchroniser());
   gerer('catalogue', () => cache?.medias() ?? []);
+
+  const estAdmin = () => ['admin', 'super_admin'].includes(session.utilisateur?.role ?? '');
+  gerer('ajouterMedias', () => resultat(async () => {
+    if (!estAdmin()) throw new Error('Réservé aux Admins.');
+    const choix = await dialog.showOpenDialog(consoleFenetre!, {
+      title: 'Ajouter à la médiathèque',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Images, vidéos et sons', extensions: Object.keys(MIME_PAR_EXTENSION) }],
+    });
+    if (choix.canceled) return { ajoutes: 0, erreurs: [] };
+    const erreurs: string[] = [];
+    let ajoutes = 0;
+    for (const [i, chemin] of choix.filePaths.entries()) {
+      const nom = basename(chemin);
+      const mime = MIME_PAR_EXTENSION[extname(chemin).slice(1).toLowerCase()];
+      try {
+        if (!mime) throw new Error('format non pris en charge');
+        const taille = statSync(chemin).size;
+        let envoye = 0;
+        const flux = createReadStream(chemin);
+        flux.on('data', (m) => {
+          envoye += m.length;
+          envoyerConsole('console:envoi', { fichier: nom, index: i, total: choix.filePaths.length, progression: taille ? envoye / taille : 1 });
+        });
+        const titre = nom.replace(/\.[^.]+$/, '');
+        await session.envoyer(`/medias?${new URLSearchParams({ titre, nom })}`, flux, mime);
+        ajoutes++;
+      } catch (e) {
+        erreurs.push(`${nom} : ${(e as Error).message}`);
+      }
+    }
+    envoyerConsole('console:envoi', null);
+    await synchroniser();
+    return { ajoutes, erreurs };
+  }));
+  gerer('publierMedia', (id: string, publie: boolean) => resultat(async () => {
+    if (!estAdmin()) throw new Error('Réservé aux Admins.');
+    await session.appel('PATCH', `/medias/${encodeURIComponent(id)}`, { publie: !!publie });
+    await synchroniser();
+    return null;
+  }));
+  gerer('supprimerMedia', (id: string) => resultat(async () => {
+    if (!estAdmin()) throw new Error('Réservé aux Admins.');
+    await session.appel('DELETE', `/medias/${encodeURIComponent(id)}`);
+    await synchroniser();
+    return null;
+  }));
 
   gerer('textes', () => textes?.lire() ?? []);
   gerer('enregistrerTexte', (t: Texte) => {

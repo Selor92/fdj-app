@@ -133,3 +133,9 @@ ol.elements .numero { width: 1.6rem; color: var(--doux); text-align: right; }
 ol.elements .libelle { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 ol.elements .duree { display: flex; align-items: center; gap: .3rem; margin: 0; font-weight: 400; }
 ol.elements .duree input { width: 70px; padding: .25rem .4rem; }
+
+.bandeau-admin { display: flex; align-items: center; gap: .8rem; margin-bottom: 1rem; padding: .6rem .8rem; background: var(--panneau); border: 1px dashed var(--bord); border-radius: var(--rayon); }
+.pastille.neutre { background: #243149; color: var(--doux); }
+ul.grille li .ligne button { flex: 1; }
+button.vert { background: #238636; border-color: #238636; }
+button.vert:hover:not(:disabled) { background: #1a6b2a; }

@@ -58,6 +58,28 @@ export class ClientApi {
     return (await r.json()) as T;
   }
 
+  /** Envoi d'un fichier en flux (médiathèque des Admins). */
+  async envoyer<T>(chemin: string, corps: Readable, mime: string, jeton: string): Promise<T> {
+    let r: Response;
+    try {
+      r = await this.fetcher(`${this.serveur()}${chemin}`, {
+        method: 'POST',
+        // Pas de Content-Length : Chromium le refuse sur un corps en flux (envoi par morceaux).
+        headers: { authorization: `Bearer ${jeton}`, 'content-type': mime, 'user-agent': this.agent },
+        body: Readable.toWeb(corps) as ReadableStream,
+        duplex: 'half',
+      } as RequestInit);
+    } catch {
+      throw new ErreurReseau();
+    }
+    if (!r.ok) {
+      let d: { erreur?: string; message?: string } = {};
+      try { d = (await r.json()) as typeof d; } catch { /* pas de JSON */ }
+      throw new ErreurApi(r.status, d.erreur ?? 'erreur', d.message ?? `Erreur ${r.status}`);
+    }
+    return (await r.json()) as T;
+  }
+
   /** Téléchargement en flux (fichiers médias). */
   async flux(chemin: string, jeton: string): Promise<Readable> {
     let r: Response;
