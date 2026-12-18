@@ -3,10 +3,10 @@
 // Tout est enregistré automatiquement ; Ctrl+Z annule.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Composition, Couche, CoucheMedia, CoucheTexte, MediaLocal, StyleCoucheTexte } from '../../shared/types';
-import { NB_CATALOGUES } from '../../shared/types';
 import { cadrePleinEcran, cadrePourMedia, HAUTEUR, LARGEUR, nouvelleCoucheTexte, premiereCaseLibre } from '../../shared/compositions';
 import { cssTexte } from '../commun/rendu';
 import type { Donnees } from './Principal';
+import { publiesEnPlus } from './Plateau';
 import { dimensionsMedia, mediaRendu, urlMedia } from './scenes';
 import { fdj, nouvelId } from './outils';
 
@@ -220,7 +220,7 @@ export function Editeur({ d, id, fermer }: { d: Donnees; id: string; fermer: () 
     setC((x) => (x ? { ...x, publie } : x));
     const r = await fdj().publierComposition(c.id, publie);
     if (!r.ok) return d.signaler(r.message);
-    if (r.valeur.mediasPublies) d.signaler(`${r.valeur.mediasPublies} média(s) utilisé(s) par la scène ont aussi été publiés.`);
+    d.informer(publiesEnPlus(r.valeur));
   };
   const nomCouche = (k: Couche) => (k.genre === 'texte'
     ? (k.contenu.split('\n')[0]?.trim() || 'Texte vide')
@@ -235,7 +235,8 @@ export function Editeur({ d, id, fermer }: { d: Donnees; id: string; fermer: () 
           onChange={(e) => modifier((x) => ({ ...x, titre: e.target.value }), false)} />
         <select value={c.catalogue} aria-label="Catalogue" onChange={(e) => { const n = Number(e.target.value); modifier((x) => ({ ...x, catalogue: n, place: premiereCaseLibre(d.compositions.filter((o) => o.id !== x.id), n) })); }}
           title="Ranger la scène dans un autre catalogue">
-          {Array.from({ length: NB_CATALOGUES }, (_, i) => <option key={i} value={i + 1}>Catalogue {i + 1}</option>)}
+          {[...d.catalogues, ...(d.catalogues.some((k) => k.numero === c.catalogue) ? [] : [{ numero: c.catalogue, nom: `Catalogue ${c.catalogue}` }])]
+            .map((k) => <option key={k.numero} value={k.numero}>{k.nom}</option>)}
         </select>
         <span className="espace" />
         <button type="button" className="secondaire petit" disabled={!passe.length} onClick={annuler} title="Ctrl+Z">↶ Annuler</button>

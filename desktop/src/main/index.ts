@@ -4,14 +4,14 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 import type {
-  CommandeSortie, Composition, CoucheRendue, EtatApp, EtatLecture, EtatPlaylist, Media, MediaRendu, Playlist, Resultat, Scene, Source, Texte,
+  Catalogue, CommandeSortie, Composition, CoucheRendue, EtatApp, EtatLecture, EtatPlaylist, Media, MediaRendu, Playlist, Resultat, Scene, Source, Texte,
 } from '../shared/types.js';
-import { catalogueValide, migrerPlaylists, migrerTextes } from '../shared/compositions.js';
+import { CATALOGUES_DEFAUT, catalogueValide, migrerPlaylists, migrerTextes } from '../shared/compositions.js';
 import { CacheMedias, FichierChiffre } from './cache.js';
 import { ClientApi, ErreurApi, ErreurReseau, normaliserServeur } from './client.js';
 import { Coffre, SERVEUR_DEFAUT } from './coffre.js';
 import { LecteurPlaylist } from './lecteur.js';
-import { ScenesEquipe, type Envoi } from './equipe.js';
+import { CollectionEquipe, type Envoi, type Rapport, type Transport } from './equipe.js';
 import { ETAT_MAJ_INITIAL, MisesAJour } from './miseAJour.js';
 import { brancherProtocole, declarerSchema, urlMedia } from './protocole.js';
 import { securiserFenetre } from './securite.js';
@@ -42,7 +42,9 @@ let cache: CacheMedias | null = null;
 let sortie: GestionSortie;
 let lecteur: LecteurPlaylist;
 let compositions: FichierChiffre<Composition[]> | null = null;
-let equipe: ScenesEquipe | null = null;
+let equipe: CollectionEquipe<Composition> | null = null;
+let sequencesEquipe: CollectionEquipe<Playlist> | null = null;
+let catalogues: FichierChiffre<Catalogue[]> | null = null;
 let playlists: FichierChiffre<Playlist[]> | null = null;
 let minuterieSynchro: NodeJS.Timeout | null = null;
 
@@ -96,63 +98,94 @@ function ouvrirDonnees(): void {
     mkdirSync(dossier, { recursive: true });
     compositions = new FichierChiffre(join(dossier, 'compositions.bin'), k, () => []);
     playlists = new FichierChiffre(join(dossier, 'playlists.bin'), k, () => []);
-    equipe = new ScenesEquipe(
+    equipe = new CollectionEquipe<Composition>(
       new FichierChiffre(join(dossier, 'equipe.bin'), k, () => []),
-      new FichierChiffre<Envoi[]>(join(dossier, 'envois-scenes.bin'), k, () => []),
+      new FichierChiffre<Envoi<Composition>[]>(join(dossier, 'envois-scenes.bin'), k, () => []),
     );
+    sequencesEquipe = new CollectionEquipe<Playlist>(
+      new FichierChiffre(join(dossier, 'equipe-sequences.bin'), k, () => []),
+      new FichierChiffre<Envoi<Playlist>[]>(join(dossier, 'envois-sequences.bin'), k, () => []),
+    );
+    catalogues = new FichierChiffre<Catalogue[]>(join(dossier, 'catalogues.bin'), k, () => CATALOGUES_DEFAUT);
     migrerAnciensTextes(join(dossier, 'textes.bin'), k);
-    if (estAdmin()) confierScenesPersonnelles();
+    if (estAdmin()) confierContenusPersonnels();
   }
 }
 
 const estAdmin = () => ['admin', 'super_admin'].includes(session.utilisateur?.role ?? '');
 
-/** Un Admin travaille pour l'équipe : ses scènes personnelles partent sur le VPS (privées). */
-function confierScenesPersonnelles(): void {
-  if (!compositions || !equipe) return;
-  const perso = compositions.lire();
-  if (!perso.length) return;
-  for (const c of perso) equipe.enregistrer({ ...c, equipe: true, publie: false });
-  compositions.ecrire([]);
+/** Un Admin travaille pour l'équipe : ses scènes et séquences personnelles partent sur le VPS (privées). */
+function confierContenusPersonnels(): void {
+  if (compositions && equipe) {
+    for (const c of compositions.lire()) equipe.enregistrer({ ...c, equipe: true, publie: false });
+    compositions.ecrire([]);
+  }
+  if (playlists && sequencesEquipe) {
+    for (const p of playlists.lire()) sequencesEquipe.enregistrer({ ...p, equipe: true, publie: false });
+    playlists.ecrire([]);
+  }
 }
 
 /** Toutes les scènes visibles : celles de l'équipe, puis les scènes personnelles. */
 function toutesScenes(): Composition[] {
   return [...(equipe?.lire() ?? []), ...(compositions?.lire() ?? [])];
 }
+function toutesSequences(): Playlist[] {
+  return [...(sequencesEquipe?.lire() ?? []), ...(playlists?.lire() ?? [])];
+}
 
-const transportScenes = {
-  lister: () => session.appel<Composition[]>('GET', '/compositions'),
-  enregistrer: (c: Composition) => session.appel<{ mediasPublies?: number }>('PUT', `/compositions/${encodeURIComponent(c.id)}`, c),
-  supprimer: async (id: string) => {
-    try {
-      await session.appel('DELETE', `/compositions/${encodeURIComponent(id)}`);
-    } catch (e) {
-      if (!(e instanceof ErreurApi && e.statut === 404)) throw e;
-    }
-  },
-  estReseau: (e: unknown) => e instanceof ErreurReseau || (e instanceof ErreurApi && e.statut === 401),
-};
+function transport<T extends { id: string }>(route: string): Transport<T> {
+  return {
+    lister: () => session.appel<T[]>('GET', route),
+    enregistrer: (c: T) => session.appel<Rapport>('PUT', `${route}/${encodeURIComponent(c.id)}`, c),
+    supprimer: async (id: string) => {
+      try {
+        await session.appel('DELETE', `${route}/${encodeURIComponent(id)}`);
+      } catch (e) {
+        if (!(e instanceof ErreurApi && e.statut === 404)) throw e;
+      }
+    },
+    estReseau: (e: unknown) => e instanceof ErreurReseau || (e instanceof ErreurApi && e.statut === 401),
+  };
+}
+const transportScenes = transport<Composition>('/compositions');
+const transportSequences = transport<Playlist>('/sequences');
 
-let minuterieScenes: NodeJS.Timeout | null = null;
+/** Séquences d'abord (les publier publie leurs scènes), puis scènes, puis onglets du plateau. */
+async function synchroniserContenus(): Promise<{ erreurs: string[]; rapport: Rapport }> {
+  const erreurs: string[] = [];
+  const rapport: Rapport = {};
+  const ajouter = (r: { erreurs: string[]; rapport: Rapport }) => {
+    erreurs.push(...r.erreurs);
+    for (const [k, v] of Object.entries(r.rapport)) rapport[k] = (rapport[k] ?? 0) + v;
+  };
+  if (sequencesEquipe) ajouter(await sequencesEquipe.synchroniser(transportSequences));
+  if (equipe) ajouter(await equipe.synchroniser(transportScenes));
+  if (catalogues) {
+    const liste = await session.appel<Catalogue[]>('GET', '/catalogues');
+    if (liste.length) catalogues.ecrire(liste);
+  }
+  return { erreurs, rapport };
+}
+
+let minuterieEnvois: NodeJS.Timeout | null = null;
 /** Envoi groupé des modifications d'un Admin, peu après la dernière (l'éditeur enregistre souvent). */
-function envoyerScenesBientot(delai = 1500): void {
-  if (minuterieScenes) clearTimeout(minuterieScenes);
-  minuterieScenes = setTimeout(() => {
-    minuterieScenes = null;
-    void synchroniserScenes();
+function envoyerBientot(delai = 1500): void {
+  if (minuterieEnvois) clearTimeout(minuterieEnvois);
+  minuterieEnvois = setTimeout(() => {
+    minuterieEnvois = null;
+    void envoyerContenus();
   }, delai);
 }
 
-async function synchroniserScenes(): Promise<{ mediasPublies: number }> {
-  const e = equipe;
-  if (!e || !etat.enLigne) return { mediasPublies: 0 };
+async function envoyerContenus(): Promise<Rapport> {
+  if (!etat.enLigne) return {};
   try {
-    const r = await e.synchroniser(transportScenes);
+    const r = await synchroniserContenus();
     if (r.erreurs.length) publierEtat({ synchro: { ...etat.synchro, erreur: r.erreurs.join(' ; ') } });
-    return r;
+    return r.rapport;
   } catch {
-    return { mediasPublies: 0 }; // hors ligne : la file sera rejouée à la prochaine synchro
+    return {}; // hors ligne : la file sera rejouée à la prochaine synchro
   } finally {
     envoyerConsole('console:catalogue', null);
   }
@@ -177,6 +210,8 @@ function fermerDonnees(): void {
   lecteur.arreter();
   compositions = null;
   equipe = null;
+  sequencesEquipe = null;
+  catalogues = null;
   playlists = null;
 }
 
@@ -206,8 +241,7 @@ async function synchroniser(): Promise<void> {
     publierEtat({ synchro: { ...etat.synchro, enCours: true, fait: 0, total: 0, erreur: null } });
     try {
       // Scènes de l'équipe d'abord (une scène publiée publie aussi ses médias).
-      let erreursScenes: string[] = [];
-      if (equipe) erreursScenes = (await equipe.synchroniser(transportScenes)).erreurs;
+      const erreursScenes = (await synchroniserContenus()).erreurs;
       // Users : le serveur ne renvoie que le publié. Admins : tout, privé compris (tag dans la console).
       const publies = await session.appel<Media[]>('GET', '/medias');
       const c = cache;
@@ -424,7 +458,7 @@ function brancherIpc(): void {
     const propre: Composition = { ...c, catalogue: catalogueValide(c.catalogue), modifieLe: new Date().toISOString() };
     if (estAdmin()) {
       exiger(equipe).enregistrer({ ...propre, equipe: true, publie: !!c.publie });
-      envoyerScenesBientot();
+      envoyerBientot();
       return null;
     }
     if (c.equipe || equipe?.trouver(c.id)) throw new Error('Scène de l’équipe : fais-en une copie pour la modifier.');
@@ -436,7 +470,7 @@ function brancherIpc(): void {
     if (equipe?.trouver(id)) {
       if (!estAdmin()) throw new Error('Seul un Admin peut supprimer une scène de l’équipe.');
       equipe.supprimer(id);
-      envoyerScenesBientot(200);
+      envoyerBientot(200);
       return null;
     }
     const f = exiger(compositions);
@@ -449,21 +483,68 @@ function brancherIpc(): void {
     const c = e.trouver(id);
     if (!c) throw new Error('Scène introuvable.');
     e.enregistrer({ ...c, publie: !!publie });
-    if (!etat.enLigne) return { mediasPublies: 0 };
-    const r = await synchroniserScenes();
-    if (r.mediasPublies) await synchroniser();
-    return { mediasPublies: r.mediasPublies };
+    if (!etat.enLigne) return {};
+    const r = await envoyerContenus();
+    if (Object.values(r).some((n) => n > 0)) await synchroniser();
+    return r;
   }));
-  gerer('playlists', () => playlists?.lire() ?? []);
-  gerer('enregistrerPlaylist', (p: Playlist) => {
+  gerer('publierPlaylist', (id: string, publie: boolean) => resultat(async () => {
+    if (!estAdmin()) throw new Error('Réservé aux Admins.');
+    const e = exiger(sequencesEquipe);
+    const p = e.trouver(id);
+    if (!p) throw new Error('Séquence introuvable.');
+    e.enregistrer({ ...p, publie: !!publie });
+    if (!etat.enLigne) return {};
+    const r = await envoyerContenus();
+    if (Object.values(r).some((n) => n > 0)) await synchroniser();
+    return r;
+  }));
+  gerer('catalogues', () => catalogues?.lire() ?? CATALOGUES_DEFAUT);
+  gerer('nommerCatalogue', (numero: number, nom: string) => resultat(async () => {
+    if (!estAdmin()) throw new Error('Réservé aux Admins.');
+    if (!etat.enLigne) throw new Error('Connexion nécessaire pour modifier les catalogues.');
+    await session.appel('PUT', `/catalogues/${catalogueValide(numero)}`, { nom: String(nom).trim().slice(0, 60) });
+    const f = exiger(catalogues);
+    f.ecrire([...f.lire().filter((c) => c.numero !== numero), { numero, nom: String(nom).trim().slice(0, 60) }].sort((a, b) => a.numero - b.numero));
+    envoyerConsole('console:catalogue', null);
+    return null;
+  }));
+  gerer('supprimerCatalogue', (numero: number) => resultat(async () => {
+    if (!estAdmin()) throw new Error('Réservé aux Admins.');
+    if (!etat.enLigne) throw new Error('Connexion nécessaire pour modifier les catalogues.');
+    await session.appel('DELETE', `/catalogues/${catalogueValide(numero)}`);
+    const f = exiger(catalogues);
+    f.ecrire(f.lire().filter((c) => c.numero !== numero));
+    envoyerConsole('console:catalogue', null);
+    return null;
+  }));
+  gerer('playlists', () => toutesSequences());
+  gerer('enregistrerPlaylist', (p: Playlist) => resultat(async () => {
+    const propre: Playlist = {
+      ...p, modifieLe: new Date().toISOString(),
+      catalogue: p.catalogue == null ? null : catalogueValide(p.catalogue), place: p.catalogue == null ? null : Math.max(0, p.place ?? 0),
+    };
+    if (estAdmin()) {
+      exiger(sequencesEquipe).enregistrer({ ...propre, equipe: true, publie: !!p.publie });
+      envoyerBientot();
+      return null;
+    }
+    if (p.equipe || sequencesEquipe?.trouver(p.id)) throw new Error('Séquence de l’équipe : fais-en une copie pour la modifier.');
     const f = exiger(playlists);
-    const liste = f.lire().filter((x) => x.id !== p.id);
-    f.ecrire([...liste, { ...p, modifieLe: new Date().toISOString() }]);
-  });
-  gerer('supprimerPlaylist', (id: string) => {
+    f.ecrire([...f.lire().filter((x) => x.id !== p.id), { ...propre, equipe: false, publie: undefined }]);
+    return null;
+  }));
+  gerer('supprimerPlaylist', (id: string) => resultat(async () => {
+    if (sequencesEquipe?.trouver(id)) {
+      if (!estAdmin()) throw new Error('Seul un Admin peut supprimer une séquence de l’équipe.');
+      sequencesEquipe.supprimer(id);
+      envoyerBientot(200);
+      return null;
+    }
     const f = exiger(playlists);
     f.ecrire(f.lire().filter((x) => x.id !== id));
-  });
+    return null;
+  }));
 
   gerer('diffuser', async (source: Source, options?: { boucle?: boolean }) => resultat(async () => {
     const scene = scenePour(source, !!options?.boucle);
@@ -489,8 +570,8 @@ function brancherIpc(): void {
   });
 
   gerer('lancerPlaylist', (id: string, index?: number) => resultat(async () => {
-    const p = exiger(playlists).lire().find((x) => x.id === id);
-    if (!p) throw new Error('Playlist introuvable.');
+    const p = toutesSequences().find((x) => x.id === id);
+    if (!p) throw new Error('Séquence introuvable.');
     if (!sortie.etat().ouverte) await sortie.ouvrir(sortie.ecranParDefaut());
     if (!lecteur.lancer(p, index ?? 0)) throw new Error('La playlist est vide.');
     return null;

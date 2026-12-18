@@ -236,3 +236,15 @@ ul.grille.choix { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); 
 .actions-tuile button.vert { background: #238636; border-color: #238636; }
 .bandeau.maj { display: flex; align-items: center; gap: 1rem; background: #15301f; color: #a6e3b4; }
 progress.progression { width: 100%; height: 12px; accent-color: var(--accent); }
+.bandeau.succes { background: #15301f; color: #a6e3b4; }
+.badge-tuile.perso { background: #3b2e0f; color: #f1cf7c; }
+.tuile.sequence { box-shadow: inset 0 0 0 2px #8f6bff; }
+.compte-sequence { position: absolute; right: 5px; bottom: 22px; font-size: .68rem; font-weight: 700; padding: .08rem .4rem; border-radius: 999px; background: #2e1f47; color: #c49bff; pointer-events: none; }
+.ico-sequence { color: #c49bff; }
+.choix-creation { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; gap: .35rem; padding: .5rem; }
+.choix-creation button { padding: .35rem; font-size: .85rem; }
+.catalogues button.ajout-onglet { border-style: dashed; color: #8fbaff; padding: .45rem .8rem; }
+.onglet-edition { display: inline-flex; gap: .25rem; align-items: center; padding-bottom: 2px; }
+.onglet-edition input { width: 180px; padding: .35rem .5rem; }
+.liste-laterale li button .pastille { margin-left: .3rem; }
+.ligne .espace { flex: 1; }

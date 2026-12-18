@@ -24,6 +24,12 @@ export const FORMATS: Record<string, 'image' | 'video' | 'son'> = {
   'audio/ogg': 'son',
 };
 
+/** « FDJ-Events-Desktop/0.4.0 (win32) » → « 0.4.0 ». */
+export function versionDepuisAgent(agent: string | undefined): string | null {
+  const m = /FDJ-Events-Desktop\/(\d+\.\d+\.\d+[0-9A-Za-z.-]*)/.exec(agent ?? '');
+  return m ? m[1]!.slice(0, 40) : null;
+}
+
 const TAILLE_MAX = 4 * 1024 ** 3; // 4 Go, comme la limite de Caddy sur le domaine S3.
 
 const COLONNES = `m.id, m.titre, m.type, m.mime, m.nom_fichier AS nomFichier, m.taille, m.sha256,
@@ -68,7 +74,8 @@ export async function routesMedias(app: FastifyInstance): Promise<void> {
       `SELECT ${COLONNES}, c.nom AS creePar FROM medias m LEFT JOIN comptes c ON c.id = m.cree_par
        ${voitTout ? '' : 'WHERE m.publie = 1'} ORDER BY m.titre, m.cree_le`,
     );
-    if (u.posteId) await ctx.pool.query('UPDATE postes SET derniere_activite = NOW(3) WHERE id = ?', [u.posteId]);
+    // Chaque synchro d'un poste met à jour son activité et la version de l'app installée.
+    if (u.posteId) await ctx.pool.query('UPDATE postes SET derniere_activite = NOW(3), version_app = COALESCE(?, version_app) WHERE id = ?', [versionDepuisAgent(req.headers['user-agent']), u.posteId]);
     return lignes.map(formater);
   });
 

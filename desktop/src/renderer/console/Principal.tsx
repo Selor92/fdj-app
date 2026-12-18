@@ -1,6 +1,6 @@
 // Console de l'animateur : bandeau d'état, onglets de contenus, panneau « Antenne ».
 import { useCallback, useEffect, useState } from 'react';
-import type { Composition, EtatApp, EtatLecture, EtatPlaylist, EtatSortie, MediaLocal, Playlist } from '../../shared/types';
+import type { Catalogue, Composition, EtatApp, EtatLecture, EtatPlaylist, EtatSortie, MediaLocal, Playlist } from '../../shared/types';
 import { duree, fdj, heure } from './outils';
 import { Mediatheque } from './Mediatheque';
 import { Plateau } from './Plateau';
@@ -20,6 +20,9 @@ export interface Donnees {
   playlists: Playlist[];
   recharger: () => Promise<void>;
   signaler: (m: string) => void;
+  /** Message d'information (vert), null : rien à dire. */
+  informer: (m: string | null) => void;
+  catalogues: Catalogue[];
   /** Admin ou Super Admin : voit le privé, ajoute, publie. */
   admin: boolean;
 }
@@ -31,11 +34,14 @@ export function Principal({ etat }: { etat: EtatApp }) {
   const [medias, setMedias] = useState<MediaLocal[]>([]);
   const [compositions, setCompositions] = useState<Composition[]>([]);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
-  const [alerte, setAlerte] = useState<string | null>(null);
+  const [alerte, setAlerte] = useState<{ texte: string; info?: boolean } | null>(null);
+  const [catalogues, setCatalogues] = useState<Catalogue[]>([]);
+  const [sequence, setSequence] = useState<string | null>(null);
 
   const recharger = useCallback(async () => {
-    const [m, c, p] = await Promise.all([fdj().catalogue(), fdj().compositions(), fdj().playlists()]);
+    const [m, c, p, k] = await Promise.all([fdj().catalogue(), fdj().compositions(), fdj().playlists(), fdj().catalogues()]);
     setMedias(m);
+    setCatalogues(k);
     setCompositions(c);
     setPlaylists(p.sort((a, b) => a.titre.localeCompare(b.titre, 'fr')));
   }, []);
@@ -50,7 +56,12 @@ export function Principal({ etat }: { etat: EtatApp }) {
   }, [alerte]);
 
   const admin = etat.utilisateur?.role === 'admin' || etat.utilisateur?.role === 'super_admin';
-  const donnees: Donnees = { medias, compositions, playlists, recharger, signaler: setAlerte, admin };
+  const donnees: Donnees = {
+    medias, compositions, playlists, catalogues, recharger, admin,
+    signaler: (texte) => setAlerte({ texte }),
+    informer: (texte) => { if (texte) setAlerte({ texte, info: true }); },
+  };
+  const ouvrirSequence = (id: string) => { setSequence(id); setOnglet('sequences'); };
   const s = etat.synchro;
 
   return (
@@ -79,14 +90,14 @@ export function Principal({ etat }: { etat: EtatApp }) {
       {etat.message && <div className="bandeau info">{etat.message}</div>}
       <BandeauMiseAJour etat={etat} />
       {s.erreur && !s.enCours && <div className="bandeau alerte">Synchronisation incomplète : {s.erreur}</div>}
-      {alerte && <div className="bandeau erreur" role="alert">{alerte}</div>}
+      {alerte && <div className={`bandeau ${alerte.info ? 'succes' : 'erreur'}`} role="alert">{alerte.texte}</div>}
       <div className="corps">
         <main className={`contenu ${onglet === 'thematiques' && edition ? 'edition' : ''}`}>
           {onglet === 'thematiques' && (edition
             ? <Editeur key={edition} d={donnees} id={edition} fermer={() => setEdition(null)} />
-            : <Plateau d={donnees} catalogue={catalogue} setCatalogue={setCatalogue} ouvrir={setEdition} />)}
+            : <Plateau d={donnees} catalogue={catalogue} setCatalogue={setCatalogue} ouvrir={setEdition} ouvrirSequence={ouvrirSequence} />)}
           {onglet === 'medias' && <Mediatheque d={donnees} />}
-          {onglet === 'sequences' && <Playlists d={donnees} />}
+          {onglet === 'sequences' && <Playlists d={donnees} selection={sequence} setSelection={setSequence} />}
           {onglet === 'jeux' && <Bientot titre="Jeux" texte="Illiko, la roue, le coffre-fort, le compteur, les chronos… Les jeux arrivent dans une prochaine version." />}
           {onglet === 'utilitaires' && <Bientot titre="Utilitaires" texte="Chronos, compte à rebours et autres outils d’animation arrivent dans une prochaine version." />}
         </main>
@@ -192,7 +203,7 @@ function Antenne({ poste }: { poste: string }) {
 
       {playlist && (
         <div className="bloc">
-          <div className="doux petit-texte">Playlist</div>
+          <div className="doux petit-texte">Séquence</div>
           <div className="titre-antenne">{playlist.titre}</div>
           <div className="doux">Élément {playlist.index + 1} / {playlist.total}</div>
           <div className="ligne">

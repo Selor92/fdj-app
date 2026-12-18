@@ -704,7 +704,10 @@ async function vuePostes(zone) {
       return h('tr', {},
         h('td', {}, h('strong', {}, p.nom)),
         h('td', {}, pastille(libelle, type), p.statut === 'en_attente' ? h('div', { class: 'doux' }, `Code valable jusqu’au ${dateFr(p.codeExpireLe)}`) : null),
-        h('td', {}, p.plateforme ?? '—', p.versionApp ? h('div', { class: 'doux' }, `v${p.versionApp}`) : null),
+        h('td', {}, p.versionApp
+          ? [h('strong', {}, p.versionApp), ' ', p.aJour === true ? pastille('À jour', 'ok') : p.aJour === false ? pastille(`En retard (${p.versionPubliee} publiée)`, 'alerte') : null]
+          : '—'),
+        h('td', {}, p.plateforme ?? '—'),
         h('td', {}, p.creePar ?? '—', h('div', { class: 'doux' }, dateFr(p.creeLe))),
         h('td', {}, dateFr(p.enroleLe)),
         h('td', {}, dateFr(p.derniereActivite)),
@@ -722,8 +725,8 @@ async function vuePostes(zone) {
           : null));
     });
     liste.replaceChildren(h('table', {},
-      h('thead', {}, h('tr', {}, ['Nom', 'Statut', 'Plateforme', 'Créé par', 'Enrôlé le', 'Dernière activité', ''].map((t) => h('th', {}, t)))),
-      h('tbody', {}, lignes.length ? lignes : h('tr', {}, h('td', { colspan: 7, class: 'vide' }, 'Aucun poste pour l’instant.')))));
+      h('thead', {}, h('tr', {}, ['Nom', 'Statut', 'Version de l’app', 'Plateforme', 'Créé par', 'Enrôlé le', 'Dernière activité', ''].map((t) => h('th', {}, t)))),
+      h('tbody', {}, lignes.length ? lignes : h('tr', {}, h('td', { colspan: 8, class: 'vide' }, 'Aucun poste pour l’instant.')))));
   }
   await charger();
 }
@@ -759,6 +762,12 @@ const ACTIONS = {
   'composition.publication': 'Scène publiée',
   'composition.depublication': 'Scène dépubliée',
   'composition.suppression': 'Scène supprimée',
+  'sequence.creation': 'Séquence créée',
+  'sequence.publication': 'Séquence publiée',
+  'sequence.depublication': 'Séquence dépubliée',
+  'sequence.suppression': 'Séquence supprimée',
+  'catalogue.modification': 'Catalogue renommé ou ajouté',
+  'catalogue.suppression': 'Catalogue supprimé',
   'version.ajout': 'Version de l’app déposée',
   'version.publication': 'Version de l’app publiée',
   'version.depublication': 'Version de l’app dépubliée',
@@ -777,6 +786,8 @@ async function vueJournal(zone) {
     h('option', { value: 'poste' }, 'Postes'),
     h('option', { value: 'media' }, 'Médiathèque'),
     h('option', { value: 'composition' }, 'Scènes'),
+    h('option', { value: 'sequence' }, 'Séquences'),
+    h('option', { value: 'catalogue' }, 'Catalogues'),
     h('option', { value: 'version' }, 'Versions de l’app'),
     h('option', { value: 'mfa' }, 'Double authentification'),
     h('option', { value: 'session' }, 'Sessions'));

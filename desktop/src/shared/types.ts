@@ -110,7 +110,6 @@ export interface Composition {
   enAttente?: boolean;
 }
 
-export const NB_CATALOGUES = 5;
 
 export const STYLE_COUCHE_TEXTE_DEFAUT: StyleCoucheTexte = {
   police: 'Segoe UI',
@@ -137,12 +136,25 @@ export interface ElementPlaylist {
   duree: number;
 }
 
+/** Séquence (playlist) : enchaînement de scènes et de médias, éventuellement rangé sur le plateau. */
 export interface Playlist {
   id: string;
   titre: string;
   elements: ElementPlaylist[];
   boucle: boolean;
   modifieLe: string;
+  /** Case du plateau (absente : la séquence n'est que dans l'onglet Séquences). */
+  catalogue?: number | null;
+  place?: number | null;
+  equipe?: boolean;
+  publie?: boolean;
+  enAttente?: boolean;
+}
+
+/** Onglet du plateau. */
+export interface Catalogue {
+  numero: number;
+  nom: string;
 }
 
 /** Ce que la fenêtre de sortie doit afficher. Les URL pointent vers le cache local (fdj-media://). */
@@ -260,10 +272,16 @@ export interface ApiConsole {
   enregistrerComposition(c: Composition): Promise<Resultat<null>>;
   supprimerComposition(id: string): Promise<Resultat<null>>;
   /** Admins : envoyer (ou retirer) une scène de l'équipe sur tous les postes. */
-  publierComposition(id: string, publie: boolean): Promise<Resultat<{ mediasPublies: number }>>;
+  publierComposition(id: string, publie: boolean): Promise<Resultat<Record<string, number>>>;
   playlists(): Promise<Playlist[]>;
-  enregistrerPlaylist(p: Playlist): Promise<void>;
-  supprimerPlaylist(id: string): Promise<void>;
+  enregistrerPlaylist(p: Playlist): Promise<Resultat<null>>;
+  supprimerPlaylist(id: string): Promise<Resultat<null>>;
+  /** Admins : envoyer (ou retirer) une séquence de l'équipe sur tous les postes (ses scènes et médias suivent). */
+  publierPlaylist(id: string, publie: boolean): Promise<Resultat<Record<string, number>>>;
+  catalogues(): Promise<Catalogue[]>;
+  /** Admins : renommer ou ajouter un onglet du plateau (en ligne). */
+  nommerCatalogue(numero: number, nom: string): Promise<Resultat<null>>;
+  supprimerCatalogue(numero: number): Promise<Resultat<null>>;
 
   diffuser(source: Source, options?: { boucle?: boolean }): Promise<Resultat<null>>;
   noir(): Promise<void>;
