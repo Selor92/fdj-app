@@ -62,17 +62,54 @@ garage key create fdj-api                       # noter Key ID et Secret : pour 
 garage bucket allow --read --write --owner fdj-medias --key fdj-api
 ```
 
-## 6. Sauvegardes chiffrées
-Les sauvegardes partent **hors du VPS** (ex. Infomaniak Swiss Backup en S3, ou tout stockage S3) et sont chiffrées par restic avant envoi.
+## 6. Sauvegardes chiffrées vers les deux NAS Synology
+Chaque nuit, le VPS envoie une sauvegarde chiffrée (restic, en SFTP) vers **deux NAS** : celui d'Anthony (`nas-anthony`) et celui du client (`nas-client`). Chaque NAS a son propre dépôt et sa propre phrase de chiffrement : le propriétaire d'un NAS ne peut pas lire les données sans elle. Si un NAS est injoignable, l'autre reçoit quand même sa sauvegarde.
+
+### 6a. Sur le VPS : clé SSH dédiée (une seule, utilisée pour les deux NAS)
 ```
 sudo apt-get install -y restic
-sudo nano /etc/fdj-sauvegarde.env && sudo chmod 600 /etc/fdj-sauvegarde.env   # voir l'en-tête de scripts/sauvegarde.sh
-sudo bash -c 'set -a; . /etc/fdj-sauvegarde.env; restic init'
-sudo /opt/fdj/serveur/scripts/sauvegarde.sh       # premier essai manuel
+sudo ssh-keygen -t ed25519 -N "" -C "fdj-backup@fdjevents" -f /root/.ssh/fdj_backup
+sudo cat /root/.ssh/fdj_backup.pub     # à copier sur chaque NAS (étape 6b)
+```
+
+### 6b. Sur chaque Synology
+1. Panneau de configuration > Services de fichiers > FTP : activer **SFTP** (noter le port).
+2. Panneau de configuration > Utilisateur > Avancé : activer le **service d'accueil utilisateur** (dossier `homes`).
+3. Créer un dossier partagé `fdj-backup`, puis un utilisateur `fdj-backup` avec lecture/écriture sur ce dossier uniquement, et le droit à l'application SFTP.
+4. Déposer la clé publique dans `homes/fdj-backup/.ssh/authorized_keys`. Synology refuse la clé si les droits sont trop ouverts : `homes/fdj-backup` en 755 au plus, `.ssh` en 700, `authorized_keys` en 600.
+5. Sur la box, rediriger le port SFTP vers le NAS (de préférence un port externe non standard), et avoir une adresse fixe ou un DDNS (`xxx.synology.me`).
+
+### 6c. Sur le VPS : déclarer les deux NAS
+```
+sudo install -m 600 /opt/fdj/serveur/sauvegarde/ssh_config.example /root/.ssh/config   # ou l'ajouter au fichier existant
+sudo nano /root/.ssh/config          # HostName et Port de chaque NAS
+# Enregistrer l'empreinte de chaque NAS (comparer avec celle affichée dans le Synology si possible)
+sudo ssh -o StrictHostKeyChecking=accept-new nas-anthony exit
+sudo ssh -o StrictHostKeyChecking=accept-new nas-client exit
+```
+Un message « This service allows sftp connections only » signifie que tout va bien.
+
+### 6d. Créer les dépôts restic
+```
+sudo install -d -m 700 /etc/fdj-sauvegarde
+for nas in nas-anthony nas-client; do
+  sudo install -m 600 /opt/fdj/serveur/sauvegarde/destination.env.example /etc/fdj-sauvegarde/$nas.env
+  sudo sed -i "s/nas-anthony/$nas/; s#A_REMPLACER#$(openssl rand -base64 32)#" /etc/fdj-sauvegarde/$nas.env
+done
+sudo cat /etc/fdj-sauvegarde/*.env     # COPIER les deux phrases dans le gestionnaire de mots de passe
+for nas in nas-anthony nas-client; do
+  sudo bash -c "set -a; . /etc/fdj-sauvegarde/$nas.env; restic init"
+done
+```
+Si le dossier partagé ne s'appelle pas `fdj-backup`, corriger le chemin dans chaque fichier `.env`.
+
+### 6e. Premier essai et planification
+```
+sudo /opt/fdj/serveur/scripts/sauvegarde.sh
 echo '15 3 * * * root /opt/fdj/serveur/scripts/sauvegarde.sh >> /var/log/fdj-sauvegarde.log 2>&1' | sudo tee /etc/cron.d/fdj-sauvegarde
 ```
-**La phrase RESTIC_PASSWORD doit aussi être conservée hors du serveur** : sans elle, les sauvegardes sont illisibles.
-Tester une restauration une fois : `restic snapshots` puis `restic restore latest --target /tmp/test-restore`.
+Tester une restauration une fois par NAS :
+`sudo bash -c 'set -a; . /etc/fdj-sauvegarde/nas-anthony.env; restic snapshots; restic restore latest --target /mnt/data/test-restore'`
 
 ## Ce qui vient ensuite
 - Étape 2 : API Node.js/TypeScript (comptes Super Admin / Admin / User, MFA, enrôlement des postes), branchée dans `docker-compose.yml` et le `Caddyfile` (lignes déjà prévues en commentaire).

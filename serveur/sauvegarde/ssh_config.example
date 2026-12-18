@@ -1,0 +1,21 @@
+# À ajouter dans /root/.ssh/config (chmod 600). Un bloc par NAS.
+# Remplacer HostName (DDNS Synology ou IP publique) et Port (port SSH ouvert sur la box).
+Host nas-anthony
+    HostName A_REMPLACER.synology.me
+    Port 22
+    User fdj-backup
+    IdentityFile /root/.ssh/fdj_backup
+    IdentitiesOnly yes
+    ConnectTimeout 20
+    ServerAliveInterval 30
+    ServerAliveCountMax 4
+
+Host nas-client
+    HostName A_REMPLACER.synology.me
+    Port 22
+    User fdj-backup
+    IdentityFile /root/.ssh/fdj_backup
+    IdentitiesOnly yes
+    ConnectTimeout 20
+    ServerAliveInterval 30
+    ServerAliveCountMax 4
