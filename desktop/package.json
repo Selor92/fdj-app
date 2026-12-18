@@ -1,0 +1,32 @@
+{
+  "name": "fdj-desktop",
+  "productName": "FDJ Events",
+  "version": "0.1.0",
+  "private": true,
+  "description": "App des postes FDJ Events : diffusion de médias, textes et playlists sur un 2e écran",
+  "author": "FDJ Events",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "construire": "node scripts/construire.mjs && vite build",
+    "demarrer": "npm run construire && electron .",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "paquet:windows": "npm run construire && electron-builder --win --publish never",
+    "paquet:mac": "npm run construire && electron-builder --mac --publish never",
+    "paquet:linux": "npm run construire && electron-builder --linux dir --publish never"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}

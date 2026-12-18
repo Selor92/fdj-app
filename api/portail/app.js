@@ -350,6 +350,7 @@ function ongletsDisponibles() {
   const admin = etat.moi.role === 'super_admin' || etat.moi.role === 'admin';
   return [
     admin && ['comptes', 'Comptes'],
+    admin && ['medias', 'Médiathèque'],
     admin && ['postes', 'Postes'],
     admin && ['journal', 'Journal'],
     ['moi', 'Mon compte'],
@@ -377,7 +378,7 @@ function ecranPrincipal() {
       h('div', { class: 'qui' }, h('span', {}, etat.moi.nom), pastille(ROLES[etat.moi.role], `role-${etat.moi.role}`), deconnexion)),
     zone,
   );
-  const vues = { comptes: vueComptes, postes: vuePostes, journal: vueJournal, moi: vueMoi };
+  const vues = { comptes: vueComptes, medias: vueMedias, postes: vuePostes, journal: vueJournal, moi: vueMoi };
   (vues[etat.onglet] ?? vueMoi)(zone).catch((e) => {
     if (e.code !== 'session') zone.replaceChildren(message('erreur', e.message));
   });
@@ -467,6 +468,135 @@ async function vueComptes(zone) {
   await charger();
 }
 
+// ----- Médiathèque -----
+
+const TYPES_MEDIA = { image: 'Image', video: 'Vidéo', son: 'Son' };
+const ACCEPTES = 'image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,audio/mpeg,audio/mp4,audio/wav,audio/ogg,.mp3,.m4a,.wav,.ogg';
+const MIME_PAR_EXTENSION = { mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', ogg: 'audio/ogg', mp4: 'video/mp4', webm: 'video/webm', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
+
+function tailleLisible(o) {
+  if (o < 1024) return `${o} o`;
+  if (o < 1024 ** 2) return `${(o / 1024).toFixed(0)} Ko`;
+  if (o < 1024 ** 3) return `${(o / 1024 ** 2).toFixed(1)} Mo`;
+  return `${(o / 1024 ** 3).toFixed(2)} Go`;
+}
+
+/** Envoi d'un fichier avec suivi de progression (XMLHttpRequest, que fetch ne permet pas). */
+async function envoyerFichier(fichier, titre, progression) {
+  if (!etat.acces || Date.now() > etat.accesExpireA) await rafraichirAcces();
+  const mime = fichier.type || MIME_PAR_EXTENSION[fichier.name.split('.').pop().toLowerCase()] || 'application/octet-stream';
+  const params = new URLSearchParams({ titre, nom: fichier.name });
+  return new Promise((resoudre, rejeter) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', `/medias?${params}`);
+    x.setRequestHeader('authorization', `Bearer ${etat.acces}`);
+    x.setRequestHeader('content-type', mime);
+    x.upload.addEventListener('progress', (e) => { if (e.lengthComputable) progression(e.loaded / e.total); });
+    x.addEventListener('load', () => {
+      let d = null;
+      try { d = JSON.parse(x.responseText); } catch { /* réponse non JSON */ }
+      if (x.status >= 200 && x.status < 300) resoudre(d);
+      else rejeter(new ErreurApi(x.status, d?.erreur ?? 'erreur', d?.message ?? `Erreur ${x.status}`));
+    });
+    x.addEventListener('error', () => rejeter(new ErreurApi(0, 'reseau', 'Envoi interrompu. Vérifie ta connexion.')));
+    x.send(fichier);
+  });
+}
+
+async function vueMedias(zone) {
+  const retour = h('div');
+  const apercu = h('div', { class: 'apercu' });
+  const liste = h('div', { class: 'defilement' }, h('p', { class: 'vide' }, 'Chargement…'));
+  const erreur = h('div');
+  const barre = h('progress', { max: 1, value: 0, hidden: true });
+  const champFichier = h('input', { id: 'm-fichier', name: 'fichier', type: 'file', accept: ACCEPTES, required: true, multiple: true });
+  const champTitre = h('input', { id: 'm-titre', name: 'titre', maxlength: 200, placeholder: 'par défaut : nom du fichier' });
+  const form = h('form', {},
+    h('p', { class: 'doux' }, 'Images (PNG, JPEG, WebP, GIF), vidéos (MP4 H.264, WebM) et sons (MP3, M4A, WAV, OGG), 4 Go maximum. Un média ajouté reste privé tant que tu ne le publies pas : une fois publié, il arrive automatiquement sur les postes à leur prochaine synchronisation.'),
+    h('div', { class: 'ligne-formulaire' },
+      h('div', {}, h('label', { for: 'm-fichier' }, 'Fichier(s)'), champFichier),
+      h('div', {}, h('label', { for: 'm-titre' }, 'Titre'), champTitre),
+      h('div', {}, h('button', { type: 'submit' }, 'Ajouter'))),
+    barre, erreur);
+  surSoumission(form, erreur, async () => {
+    const fichiers = [...champFichier.files];
+    barre.hidden = false;
+    let n = 0;
+    try {
+      for (const f of fichiers) {
+        const titre = (fichiers.length === 1 && champTitre.value.trim()) || f.name.replace(/\.[^.]+$/, '');
+        retour.replaceChildren(message('info', `Envoi de « ${f.name} » (${n + 1}/${fichiers.length}, ${tailleLisible(f.size)})…`));
+        await envoyerFichier(f, titre, (p) => { barre.value = (n + p) / fichiers.length; });
+        n++;
+      }
+      form.reset();
+      retour.replaceChildren(message('succes', `${n} média(s) ajouté(s). Publie-les pour les rendre disponibles sur les postes.`));
+    } finally {
+      barre.hidden = true;
+      barre.value = 0;
+      await charger();
+    }
+  });
+
+  zone.replaceChildren(
+    h('section', { class: 'carte' }, h('h2', {}, 'Ajouter des médias'), form, retour),
+    h('section', { class: 'carte' }, h('h2', {}, 'Médiathèque'), apercu, liste),
+  );
+
+  async function action(fn) {
+    try {
+      await fn();
+      await charger();
+    } catch (e) {
+      if (e.code !== 'session') retour.replaceChildren(message('erreur', e.message));
+    }
+  }
+
+  let urlApercu = null;
+  async function montrer(m) {
+    if (urlApercu) URL.revokeObjectURL(urlApercu);
+    apercu.replaceChildren(h('p', { class: 'doux' }, 'Chargement de l’aperçu…'));
+    try {
+      if (!etat.acces || Date.now() > etat.accesExpireA) await rafraichirAcces();
+      const r = await fetch(`/medias/${m.id}/fichier`, { headers: { authorization: `Bearer ${etat.acces}` } });
+      if (!r.ok) throw new Error(`Erreur ${r.status}`);
+      urlApercu = URL.createObjectURL(await r.blob());
+      const media = m.type === 'image' ? h('img', { src: urlApercu, alt: m.titre })
+        : m.type === 'video' ? h('video', { src: urlApercu, controls: true })
+          : h('audio', { src: urlApercu, controls: true });
+      const fermer = h('button', { type: 'button', class: 'secondaire petit' }, 'Fermer l’aperçu');
+      fermer.addEventListener('click', () => { apercu.replaceChildren(); URL.revokeObjectURL(urlApercu); urlApercu = null; });
+      apercu.replaceChildren(h('div', { class: 'entete-section' }, h('strong', {}, m.titre), fermer), media);
+    } catch (e) {
+      apercu.replaceChildren(message('erreur', `Aperçu impossible : ${e.message}`));
+    }
+  }
+
+  async function charger() {
+    const medias = await api('GET', '/medias');
+    const lignes = medias.map((m) => {
+      const titre = h('input', { value: m.titre, maxlength: 200, 'aria-label': 'Titre' });
+      titre.addEventListener('change', () => action(() => api('PATCH', `/medias/${m.id}`, { titre: titre.value })));
+      return h('tr', {},
+        h('td', {}, titre, h('div', { class: 'doux' }, m.nomFichier)),
+        h('td', {}, TYPES_MEDIA[m.type] ?? m.type),
+        h('td', {}, tailleLisible(m.taille)),
+        h('td', {}, m.publie ? pastille('Publié', 'ok') : pastille('Privé', 'neutre')),
+        h('td', {}, m.creePar ?? '—', h('div', { class: 'doux' }, dateFr(m.creeLe))),
+        h('td', { class: 'actions' }, h('div', { class: 'boutons' },
+          h('button', { type: 'button', class: 'secondaire petit', onclick: () => montrer(m) }, 'Aperçu'),
+          m.publie
+            ? h('button', { type: 'button', class: 'secondaire petit', onclick: () => action(() => api('PATCH', `/medias/${m.id}`, { publie: false })) }, 'Dépublier')
+            : h('button', { type: 'button', class: 'petit', onclick: () => action(() => api('PATCH', `/medias/${m.id}`, { publie: true })) }, 'Publier'),
+          boutonConfirme('Supprimer', () => action(() => api('DELETE', `/medias/${m.id}`))))));
+    });
+    liste.replaceChildren(h('table', {},
+      h('thead', {}, h('tr', {}, ['Titre', 'Type', 'Taille', 'Statut', 'Ajouté par', ''].map((t) => h('th', {}, t)))),
+      h('tbody', {}, lignes.length ? lignes : h('tr', {}, h('td', { colspan: 6, class: 'vide' }, 'Aucun média pour l’instant.')))));
+  }
+  await charger();
+}
+
 // ----- Postes -----
 
 const STATUTS_POSTE = { actif: ['Actif', 'ok'], en_attente: ['En attente d’enrôlement', 'alerte'], revoque: ['Révoqué', 'ko'] };
@@ -547,6 +677,9 @@ const ACTIONS = {
   'poste.enrolement': 'Poste enrôlé',
   'poste.revocation': 'Poste révoqué',
   'audit.verification': 'Vérification du journal',
+  'media.ajout': 'Média ajouté',
+  'media.modification': 'Média modifié',
+  'media.suppression': 'Média supprimé',
 };
 const RESULTATS = { ok: ['OK', 'ok'], refus: ['Refusé', 'ko'], erreur: ['Erreur', 'alerte'] };
 
@@ -559,6 +692,7 @@ async function vueJournal(zone) {
     h('option', { value: 'connexion' }, 'Connexions'),
     h('option', { value: 'compte' }, 'Comptes'),
     h('option', { value: 'poste' }, 'Postes'),
+    h('option', { value: 'media' }, 'Médiathèque'),
     h('option', { value: 'mfa' }, 'Double authentification'),
     h('option', { value: 'session' }, 'Sessions'));
   filtre.style.width = 'auto';

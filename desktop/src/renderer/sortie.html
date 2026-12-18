@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src fdj-media:; media-src fdj-media:; font-src 'self'">
+  <title>FDJ Events – Sortie</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; user-select: none; }
+    #conteneur { position: fixed; inset: 0; }
+    .calque { transition: opacity .4s ease; }
+  </style>
+</head>
+<body>
+  <div id="conteneur"></div>
+  <script type="module" src="./sortie/main.ts"></script>
+</body>
+</html>

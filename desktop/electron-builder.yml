@@ -1,0 +1,26 @@
+# Fabrication des installateurs. Windows : npm run paquet:windows (ou la CI GitHub).
+appId: com.tonylejuez.fdjevents
+productName: FDJ Events
+copyright: FDJ Events
+directories:
+  output: release
+files:
+  - dist/**
+  - package.json
+asar: true
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  artifactName: FDJ-Events-${version}-installation.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: FDJ Events
+mac:
+  target: dmg
+  category: public.app-category.entertainment
+linux:
+  target: dir
