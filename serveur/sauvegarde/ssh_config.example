@@ -1,7 +1,8 @@
 # À ajouter dans /root/.ssh/config (chmod 600). Un bloc par NAS.
-# Remplacer HostName (DDNS Synology ou IP publique) et Port (port SSH ouvert sur la box).
+# nas-anthony est joint par le VPN NetBird (IP NetBird du NAS, rien d'exposé sur internet).
+# nas-client : à compléter plus tard (NetBird ou DDNS + port ouvert sur la box).
 Host nas-anthony
-    HostName A_REMPLACER.synology.me
+    HostName 100.125.223.191
     Port 22
     User fdj-backup
     IdentityFile /root/.ssh/fdj_backup

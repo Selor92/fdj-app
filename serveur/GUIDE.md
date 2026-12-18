@@ -72,32 +72,45 @@ sudo ssh-keygen -t ed25519 -N "" -C "fdj-backup@fdjevents" -f /root/.ssh/fdj_bac
 sudo cat /root/.ssh/fdj_backup.pub     # à copier sur chaque NAS (étape 6b)
 ```
 
+### 6a bis. Rejoindre le VPN NetBird (pour le NAS d'Anthony)
+Le NAS d'Anthony (`nas-maison`, IP NetBird `100.125.223.191`) n'est joignable que par le VPN NetBird `net.selordesign.com`.
+1. Dashboard NetBird : créer une Setup Key à usage unique, groupe automatique `sauvegarde`.
+2. Sur le VPS (taper la clé soi-même, ne pas la partager) :
+```
+curl -fsSL https://pkgs.netbird.io/install.sh | sh
+sudo netbird up --management-url https://net.selordesign.com --setup-key <CLÉ>
+netbird status
+```
+3. Dashboard > Peers : désactiver l'expiration de connexion du nouveau peer.
+4. Dashboard > Access Control : politique `sauvegarde` → `NAS`, TCP 22 uniquement, unidirectionnelle (ne pas élargir `serveurs`).
+5. Test : `nc -zv 100.125.223.191 22` doit répondre « succeeded ».
+
 ### 6b. Sur chaque Synology
 1. Panneau de configuration > Services de fichiers > FTP : activer **SFTP** (noter le port).
 2. Panneau de configuration > Utilisateur > Avancé : activer le **service d'accueil utilisateur** (dossier `homes`).
 3. Créer un dossier partagé `fdj-backup`, puis un utilisateur `fdj-backup` avec lecture/écriture sur ce dossier uniquement, et le droit à l'application SFTP.
 4. Déposer la clé publique dans `homes/fdj-backup/.ssh/authorized_keys`. Synology refuse la clé si les droits sont trop ouverts : `homes/fdj-backup` en 755 au plus, `.ssh` en 700, `authorized_keys` en 600.
-5. Sur la box, rediriger le port SFTP vers le NAS (de préférence un port externe non standard), et avoir une adresse fixe ou un DDNS (`xxx.synology.me`).
+5. NAS d'Anthony : rien à ouvrir sur la box, l'accès passe par NetBird (le pare-feu DSM autorise déjà `100.125.0.0/16`). Pour un NAS hors NetBird : rediriger le port SFTP sur la box (port externe non standard) et utiliser un DDNS (`xxx.synology.me`).
 
 ### 6c. Sur le VPS : déclarer les deux NAS
 ```
 sudo install -m 600 /opt/fdj/serveur/sauvegarde/ssh_config.example /root/.ssh/config   # ou l'ajouter au fichier existant
-sudo nano /root/.ssh/config          # HostName et Port de chaque NAS
+sudo nano /root/.ssh/config          # nas-anthony est déjà rempli ; nas-client plus tard
 # Enregistrer l'empreinte de chaque NAS (comparer avec celle affichée dans le Synology si possible)
 sudo ssh -o StrictHostKeyChecking=accept-new nas-anthony exit
-sudo ssh -o StrictHostKeyChecking=accept-new nas-client exit
+# sudo ssh -o StrictHostKeyChecking=accept-new nas-client exit   # quand le NAS du client sera prêt
 ```
 Un message « This service allows sftp connections only » signifie que tout va bien.
 
 ### 6d. Créer les dépôts restic
 ```
 sudo install -d -m 700 /etc/fdj-sauvegarde
-for nas in nas-anthony nas-client; do
+for nas in nas-anthony; do   # ajouter nas-client quand il sera prêt
   sudo install -m 600 /opt/fdj/serveur/sauvegarde/destination.env.example /etc/fdj-sauvegarde/$nas.env
   sudo sed -i "s/nas-anthony/$nas/; s#A_REMPLACER#$(openssl rand -base64 32)#" /etc/fdj-sauvegarde/$nas.env
 done
 sudo cat /etc/fdj-sauvegarde/*.env     # COPIER les deux phrases dans le gestionnaire de mots de passe
-for nas in nas-anthony nas-client; do
+for nas in nas-anthony; do   # ajouter nas-client quand il sera prêt
   sudo bash -c "set -a; . /etc/fdj-sauvegarde/$nas.env; restic init"
 done
 ```
