@@ -1,6 +1,6 @@
 # App des postes FDJ Events
 
-Application Windows (Electron + React) installée sur les PC des tournées. Elle affiche médias, textes et playlists sur le 2e écran (TV, projecteur), y compris sans connexion internet.
+Application Windows (Electron + React) installée sur les PC des tournées. Elle affiche scènes, médias et séquences sur le 2e écran (TV, projecteur), y compris sans connexion internet.
 
 ## Ce que fait cette première version
 - **Enrôlement du poste** : un Admin crée le poste dans le portail web (onglet Postes) et donne le code `XXXX-XXXX-XXXX` à saisir au premier lancement. Le poste reçoit un secret qui reste dans le coffre chiffré de Windows (DPAPI).
@@ -8,13 +8,14 @@ Application Windows (Electron + React) installée sur les PC des tournées. Elle
 - **Médiathèque** : les médias **publiés** dans le portail sont téléchargés automatiquement (au démarrage, chaque minute et au retour sur la fenêtre), vérifiés (SHA-256) et stockés **chiffrés** (AES-256) sur le disque. Ce qui est dépublié est effacé du poste.
 - **Hors ligne** : sans réseau, l'app démarre sur le contenu déjà synchronisé (jusqu'à 30 jours après la dernière connexion réussie) et retente la connexion chaque minute.
 - **Diffusion** : fenêtre de sortie plein écran sur le 2e écran (scène 1920×1080 avec bandes noires si besoin), fondu entre deux contenus, vidéo en boucle ou non, lecture/pause, position, volume, sons (jingles) par-dessus l'image, bouton **Noir**. Un seul écran : la sortie s'ouvre en fenêtre pour préparer.
-- **Outil texte** : texte multi-ligne, police, taille, couleurs, alignement, position, gras/italique/ombre, sur fond uni ou sur une image/vidéo de la médiathèque (composite), avec aperçu exact.
-- **Playlists** : enchaînement de médias et de textes (durée par image/texte, vidéos jusqu'à la fin), boucle, précédent/suivant.
+- **Thématiques** (comme l'ancienne app) : plateau de vignettes en 5 catalogues. Clic = à l'antenne, double-clic = modifier, glisser = ranger (sur une case ou sur l'onglet d'un autre catalogue).
+- **Scènes par couches** : un fond (couleur, image ou vidéo), puis des images (PNG transparents), vidéos et textes sans fond posés dessus. Déplacement et taille à la souris sur l'aperçu 16:9, aimantation sur les bords et les centres (Alt pour la couper), liste des couches (masquer, verrouiller, monter, descendre, glisser), opacité, plein écran, annuler/rétablir (Ctrl+Z / Ctrl+Y), enregistrement automatique. Les textes de la 0.2 sont convertis en scènes au premier lancement.
+- **Séquences** (playlists) : enchaînement de scènes et de médias (durée par image/scène, vidéos jusqu'à la fin), boucle, précédent/suivant.
 - **Admins et Super Admins** : voient aussi les médias privés (tag Publié / Privé) et gèrent la médiathèque depuis l'app : **Ajouter des médias** (envoyés privés), **Publier**, **Dépublier**, **Supprimer**. Les Users ne voient que le publié.
-- Textes et playlists sont propres à chaque utilisateur sur le poste, et chiffrés.
+- Scènes et séquences sont propres à chaque utilisateur sur le poste, et chiffrés.
 - **Poste révoqué** dans le portail : à la connexion suivante, l'app efface tout le contenu local et redemande un code.
 
-Raccourcis : `Échap` = noir, `Espace` = lecture/pause, flèches = playlist précédent/suivant.
+Raccourcis : `Échap` = noir, `Espace` = lecture/pause, flèches = séquence précédent/suivant (dans l'éditeur, elles déplacent l'élément choisi ; `Maj` = 10 px), `Suppr` = supprimer l'élément, `Ctrl+D` = dupliquer.
 
 ## Développement
 ```

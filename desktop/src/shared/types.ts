@@ -22,6 +22,7 @@ export interface MediaLocal extends Media {
   disponible: boolean;
 }
 
+/** Ancien outil texte (0.1–0.2), converti en scènes au premier lancement de la 0.3. */
 export interface StyleTexte {
   police: string;
   /** Taille en pixels sur une sortie 1920×1080. */
@@ -45,7 +46,83 @@ export interface Texte {
   modifieLe: string;
 }
 
-export type Source = { genre: 'media'; mediaId: string } | { genre: 'texte'; texteId: string };
+// ---------- Scènes par couches (plateau « Thématiques ») ----------
+
+/** Réglages d'une couche texte. Le texte n'a jamais de fond : il est posé en transparence. */
+export interface StyleCoucheTexte {
+  police: string;
+  /** Taille en pixels sur la sortie 1920×1080. */
+  taille: number;
+  couleur: string;
+  alignement: 'left' | 'center' | 'right';
+  gras: boolean;
+  italique: boolean;
+  ombre: boolean;
+  /** Contour autour des lettres, pour rester lisible sur un fond chargé. */
+  contour: boolean;
+  couleurContour: string;
+}
+
+interface CoucheCommune {
+  id: string;
+  nom: string;
+  /** Position et taille en pixels sur la sortie 1920×1080. Pour un texte, `h` est mesuré. */
+  x: number;
+  y: number;
+  l: number;
+  h: number;
+  /** 0 à 1. */
+  opacite: number;
+  visible: boolean;
+  verrou: boolean;
+}
+
+export interface CoucheMedia extends CoucheCommune {
+  genre: 'media';
+  mediaId: string;
+  /** Vidéos : son coupé par défaut, toujours en boucle. */
+  son: boolean;
+}
+
+export interface CoucheTexte extends CoucheCommune {
+  genre: 'texte';
+  contenu: string;
+  style: StyleCoucheTexte;
+}
+
+export type Couche = CoucheMedia | CoucheTexte;
+
+/** Une vignette du plateau : un fond + des couches posées dessus (la première est tout en bas). */
+export interface Composition {
+  id: string;
+  titre: string;
+  /** Catalogue 1 à 5 et case sur le plateau (comme l'ancienne app). */
+  catalogue: number;
+  place: number;
+  fond: { couleur: string; mediaId: string | null };
+  couches: Couche[];
+  modifieLe: string;
+}
+
+export const NB_CATALOGUES = 5;
+
+export const STYLE_COUCHE_TEXTE_DEFAUT: StyleCoucheTexte = {
+  police: 'Segoe UI',
+  taille: 110,
+  couleur: '#ffffff',
+  alignement: 'center',
+  gras: true,
+  italique: false,
+  ombre: true,
+  contour: false,
+  couleurContour: '#00205b',
+};
+
+/** `texte` : ancien format, lu comme la scène de même identifiant. */
+export type Source =
+  | { genre: 'media'; mediaId: string }
+  | { genre: 'composition'; compositionId: string }
+  | { genre: 'texte'; texteId: string };
 
 export interface ElementPlaylist {
   id: string;
@@ -67,7 +144,12 @@ export type Scene =
   | { genre: 'noir' }
   | { genre: 'image'; url: string; titre: string }
   | { genre: 'video'; url: string; titre: string; boucle: boolean }
-  | { genre: 'texte'; titre: string; contenu: string; style: StyleTexte; fond: { type: 'image' | 'video'; url: string } | null };
+  | { genre: 'composition'; titre: string; fond: { couleur: string; media: MediaRendu | null }; couches: CoucheRendue[] };
+
+export interface MediaRendu { type: 'image' | 'video'; url: string }
+
+/** Couche prête à afficher : le média est résolu en URL du cache local (absent = couche ignorée). */
+export type CoucheRendue = (CoucheTexte & { media?: undefined }) | (CoucheMedia & { media: MediaRendu });
 
 export type CommandeSortie =
   | { type: 'scene'; scene: Scene }
@@ -154,9 +236,9 @@ export interface ApiConsole {
   publierMedia(id: string, publie: boolean): Promise<Resultat<null>>;
   supprimerMedia(id: string): Promise<Resultat<null>>;
 
-  textes(): Promise<Texte[]>;
-  enregistrerTexte(t: Texte): Promise<void>;
-  supprimerTexte(id: string): Promise<void>;
+  compositions(): Promise<Composition[]>;
+  enregistrerComposition(c: Composition): Promise<void>;
+  supprimerComposition(id: string): Promise<void>;
   playlists(): Promise<Playlist[]>;
   enregistrerPlaylist(p: Playlist): Promise<void>;
   supprimerPlaylist(id: string): Promise<void>;
@@ -196,16 +278,3 @@ export interface ApiSortie {
   finMedia(): void;
   pret(): void;
 }
-
-export const STYLE_TEXTE_DEFAUT: StyleTexte = {
-  police: 'Segoe UI',
-  taille: 120,
-  couleur: '#ffffff',
-  fond: '#00205b',
-  fondMediaId: null,
-  alignement: 'center',
-  vertical: 'center',
-  gras: true,
-  italique: false,
-  ombre: true,
-};

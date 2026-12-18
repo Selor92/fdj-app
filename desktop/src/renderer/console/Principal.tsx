@@ -1,17 +1,22 @@
 // Console de l'animateur : bandeau d'état, onglets de contenus, panneau « Antenne ».
 import { useCallback, useEffect, useState } from 'react';
-import type { EtatApp, EtatLecture, EtatPlaylist, EtatSortie, MediaLocal, Playlist, Texte } from '../../shared/types';
+import type { Composition, EtatApp, EtatLecture, EtatPlaylist, EtatSortie, MediaLocal, Playlist } from '../../shared/types';
 import { duree, fdj, heure } from './outils';
 import { Mediatheque } from './Mediatheque';
-import { Textes } from './Textes';
+import { Plateau } from './Plateau';
+import { Editeur } from './Editeur';
 import { Playlists } from './Playlists';
 
 const ROLES = { super_admin: 'Super Admin', admin: 'Admin', user: 'User' } as const;
-type Onglet = 'medias' | 'textes' | 'playlists';
+type Onglet = 'thematiques' | 'medias' | 'sequences' | 'jeux' | 'utilitaires';
+/** Le menu du haut reprend celui de l'ancienne app. */
+const ONGLETS: [Onglet, string][] = [
+  ['thematiques', 'Thématiques'], ['medias', 'Médiathèque'], ['sequences', 'Séquences'], ['jeux', 'Jeux'], ['utilitaires', 'Utilitaires'],
+];
 
 export interface Donnees {
   medias: MediaLocal[];
-  textes: Texte[];
+  compositions: Composition[];
   playlists: Playlist[];
   recharger: () => Promise<void>;
   signaler: (m: string) => void;
@@ -20,16 +25,18 @@ export interface Donnees {
 }
 
 export function Principal({ etat }: { etat: EtatApp }) {
-  const [onglet, setOnglet] = useState<Onglet>('medias');
+  const [onglet, setOnglet] = useState<Onglet>('thematiques');
+  const [catalogue, setCatalogue] = useState(1);
+  const [edition, setEdition] = useState<string | null>(null);
   const [medias, setMedias] = useState<MediaLocal[]>([]);
-  const [textes, setTextes] = useState<Texte[]>([]);
+  const [compositions, setCompositions] = useState<Composition[]>([]);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [alerte, setAlerte] = useState<string | null>(null);
 
   const recharger = useCallback(async () => {
-    const [m, t, p] = await Promise.all([fdj().catalogue(), fdj().textes(), fdj().playlists()]);
+    const [m, c, p] = await Promise.all([fdj().catalogue(), fdj().compositions(), fdj().playlists()]);
     setMedias(m);
-    setTextes(t.sort((a, b) => a.titre.localeCompare(b.titre, 'fr')));
+    setCompositions(c);
     setPlaylists(p.sort((a, b) => a.titre.localeCompare(b.titre, 'fr')));
   }, []);
   useEffect(() => {
@@ -43,7 +50,7 @@ export function Principal({ etat }: { etat: EtatApp }) {
   }, [alerte]);
 
   const admin = etat.utilisateur?.role === 'admin' || etat.utilisateur?.role === 'super_admin';
-  const donnees: Donnees = { medias, textes, playlists, recharger, signaler: setAlerte, admin };
+  const donnees: Donnees = { medias, compositions, playlists, recharger, signaler: setAlerte, admin };
   const s = etat.synchro;
 
   return (
@@ -51,8 +58,8 @@ export function Principal({ etat }: { etat: EtatApp }) {
       <header className="barre">
         <div className="marque">FDJ Events</div>
         <nav className="onglets" aria-label="Contenus">
-          {([['medias', 'Médiathèque'], ['textes', 'Textes'], ['playlists', 'Playlists']] as const).map(([id, libelle]) => (
-            <button key={id} type="button" aria-current={onglet === id ? 'page' : undefined} onClick={() => setOnglet(id)}>{libelle}</button>
+          {ONGLETS.map(([id, libelle]) => (
+            <button key={id} type="button" aria-current={onglet === id ? 'page' : undefined} onClick={() => { setOnglet(id); setEdition(null); }}>{libelle}</button>
           ))}
         </nav>
         <div className="etat-reseau">
@@ -73,15 +80,23 @@ export function Principal({ etat }: { etat: EtatApp }) {
       {s.erreur && !s.enCours && <div className="bandeau alerte">Synchronisation incomplète : {s.erreur}</div>}
       {alerte && <div className="bandeau erreur" role="alert">{alerte}</div>}
       <div className="corps">
-        <main className="contenu">
+        <main className={`contenu ${onglet === 'thematiques' && edition ? 'edition' : ''}`}>
+          {onglet === 'thematiques' && (edition
+            ? <Editeur key={edition} d={donnees} id={edition} fermer={() => setEdition(null)} />
+            : <Plateau d={donnees} catalogue={catalogue} setCatalogue={setCatalogue} ouvrir={setEdition} />)}
           {onglet === 'medias' && <Mediatheque d={donnees} />}
-          {onglet === 'textes' && <Textes d={donnees} />}
-          {onglet === 'playlists' && <Playlists d={donnees} />}
+          {onglet === 'sequences' && <Playlists d={donnees} />}
+          {onglet === 'jeux' && <Bientot titre="Jeux" texte="Illiko, la roue, le coffre-fort, le compteur, les chronos… Les jeux arrivent dans une prochaine version." />}
+          {onglet === 'utilitaires' && <Bientot titre="Utilitaires" texte="Chronos, compte à rebours et autres outils d’animation arrivent dans une prochaine version." />}
         </main>
         <Antenne poste={etat.poste?.nom ?? ''} />
       </div>
     </div>
   );
+}
+
+function Bientot({ titre, texte }: { titre: string; texte: string }) {
+  return <div className="vide"><h1>{titre}</h1><p>{texte}</p></div>;
 }
 
 function Antenne({ poste }: { poste: string }) {

@@ -1,4 +1,4 @@
-// Playlists : enchaîner médias et textes, avec une durée pour les images et les textes.
+// Séquences (playlists) : enchaîner médias et scènes, avec une durée pour les images et les scènes.
 import { useEffect, useState } from 'react';
 import type { ElementPlaylist, Playlist, Source } from '../../shared/types';
 import type { Donnees } from './Principal';
@@ -20,12 +20,12 @@ export function Playlists({ d }: { d: Donnees }) {
     await d.recharger();
   };
   const creer = async () => {
-    const n: Playlist = { id: nouvelId(), titre: 'Nouvelle playlist', elements: [], boucle: true, modifieLe: new Date().toISOString() };
+    const n: Playlist = { id: nouvelId(), titre: 'Nouvelle séquence', elements: [], boucle: true, modifieLe: new Date().toISOString() };
     await enregistrer(n);
     setSelection(n.id);
   };
   const supprimer = async () => {
-    if (!p || !confirm(`Supprimer la playlist « ${p.titre} » ?`)) return;
+    if (!p || !confirm(`Supprimer la séquence « ${p.titre} » ?`)) return;
     await fdj().supprimerPlaylist(p.id);
     setSelection(null);
     await d.recharger();
@@ -36,15 +36,16 @@ export function Playlists({ d }: { d: Donnees }) {
       const m = d.medias.find((x) => x.id === s.mediaId);
       return m ? `${m.type === 'video' ? 'Vidéo' : 'Image'} · ${m.titre}` : 'Média retiré (sera sauté)';
     }
-    const t = d.textes.find((x) => x.id === s.texteId);
-    return t ? `Texte · ${t.titre}` : 'Texte supprimé (sera sauté)';
+    const id = s.genre === 'composition' ? s.compositionId : s.texteId;
+    const c = d.compositions.find((x) => x.id === id);
+    return c ? `Scène · ${c.titre}` : 'Scène supprimée (sera sautée)';
   };
   const estVideo = (s: Source) => s.genre === 'media' && d.medias.find((x) => x.id === s.mediaId)?.type === 'video';
 
   const ajouter = () => {
     if (!p || !ajout) return;
-    const [genre, id] = ajout.split(':') as ['media' | 'texte', string];
-    const source: Source = genre === 'media' ? { genre, mediaId: id } : { genre, texteId: id };
+    const [genre, id] = ajout.split(':') as ['media' | 'composition', string];
+    const source: Source = genre === 'media' ? { genre, mediaId: id } : { genre, compositionId: id };
     void enregistrer({ ...p, elements: [...p.elements, { id: nouvelId(), source, duree: DUREE_DEFAUT }] });
     setAjout('');
   };
@@ -69,11 +70,12 @@ export function Playlists({ d }: { d: Donnees }) {
   };
 
   const visuels = d.medias.filter((m) => m.type !== 'son');
+  const scenes = [...d.compositions].sort((a, b) => a.catalogue - b.catalogue || a.place - b.place);
 
   return (
     <section className="deux-colonnes">
       <div className="liste-laterale">
-        <button type="button" className="petit" onClick={() => void creer()}>+ Nouvelle playlist</button>
+        <button type="button" className="petit" onClick={() => void creer()}>+ Nouvelle séquence</button>
         <ul>
           {d.playlists.map((x) => (
             <li key={x.id}>
@@ -83,12 +85,12 @@ export function Playlists({ d }: { d: Donnees }) {
             </li>
           ))}
         </ul>
-        {!d.playlists.length && <p className="doux">Aucune playlist. Une playlist enchaîne des médias et des textes automatiquement.</p>}
+        {!d.playlists.length && <p className="doux">Aucune séquence. Une séquence enchaîne des scènes et des médias automatiquement.</p>}
       </div>
       {p && (
         <div className="editeur">
           <div className="ligne">
-            <input className="titre-edition" defaultValue={p.titre} key={p.id} aria-label="Nom de la playlist" maxLength={120}
+            <input className="titre-edition" defaultValue={p.titre} key={p.id} aria-label="Nom de la séquence" maxLength={120}
               onBlur={(e) => { if (e.target.value.trim() && e.target.value !== p.titre) void enregistrer({ ...p, titre: e.target.value.trim() }); }} />
             <label className="case"><input type="checkbox" checked={p.boucle} onChange={(e) => void enregistrer({ ...p, boucle: e.target.checked })} /> En boucle</label>
             <button type="button" className="danger petit" onClick={() => void supprimer()}>Supprimer</button>
@@ -97,8 +99,8 @@ export function Playlists({ d }: { d: Donnees }) {
           <div className="ligne">
             <select value={ajout} onChange={(e) => setAjout(e.target.value)} aria-label="Élément à ajouter">
               <option value="">Ajouter un élément…</option>
+              <optgroup label="Scènes (Thématiques)">{scenes.map((c) => <option key={c.id} value={`composition:${c.id}`}>{c.titre}</option>)}</optgroup>
               <optgroup label="Médias">{visuels.map((m) => <option key={m.id} value={`media:${m.id}`}>{m.titre}</option>)}</optgroup>
-              <optgroup label="Textes">{d.textes.map((t) => <option key={t.id} value={`texte:${t.id}`}>{t.titre}</option>)}</optgroup>
             </select>
             <button type="button" className="secondaire petit" disabled={!ajout} onClick={ajouter}>Ajouter</button>
           </div>
@@ -122,7 +124,7 @@ export function Playlists({ d }: { d: Donnees }) {
               </li>
             ))}
           </ol>
-          {!p.elements.length && <p className="doux">Playlist vide : ajoute des médias ou des textes.</p>}
+          {!p.elements.length && <p className="doux">Séquence vide : ajoute des scènes ou des médias.</p>}
         </div>
       )}
     </section>
