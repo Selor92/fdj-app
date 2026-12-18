@@ -115,6 +115,9 @@ d('parcours API', () => {
     const init = await post('/mfa/totp/initier', { jetonMfa: c.corps.jetonMfa });
     expect(init.corps.uri).toMatch(/^otpauth:\/\/totp\//);
     expect(init.corps.qr).toMatch(/^data:image\/svg\+xml;base64,/);
+    // Revenir sur l'écran (retour, reconnexion) remontre le même QR code : celui déjà scanné reste valable.
+    const c2 = await post('/auth/connexion', { email: 'anthony@exemple.fr', motDePasse: sa.motDePasseTemporaire });
+    expect((await post('/mfa/totp/initier', { jetonMfa: c2.corps.jetonMfa })).corps.secret).toBe(init.corps.secret);
     expect((await post('/mfa/totp/activer', { jetonMfa: c.corps.jetonMfa, code: '000000' })).statut).toBe(401);
     const act = await post('/mfa/totp/activer', { jetonMfa: c.corps.jetonMfa, code: code(init.corps.secret) });
     expect(act.statut).toBe(200);
