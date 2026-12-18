@@ -1,5 +1,6 @@
-// Plateau « Thématiques » : scènes et séquences rangées en vignettes dans des catalogues (onglets),
-// comme l'ancienne app. Clic = à l'antenne, double-clic = modifier, glisser = ranger.
+// Plateau en vignettes rangées dans des catalogues (onglets), comme l'ancienne app.
+// Onglet Création : les Créations (scènes). Onglet Séquences : les séquences (enchaînements de Créations).
+// Clic = à l'antenne, double-clic = modifier, glisser = ranger.
 // Les Admins renomment un onglet au double-clic et en ajoutent avec « + ».
 import { useMemo, useRef, useState } from 'react';
 import type { Catalogue, Composition, Playlist, Scene } from '../../shared/types';
@@ -16,23 +17,25 @@ interface Commun { id: string; catalogue: number; place: number; titre: string; 
 /** Ce qu'une case peut contenir. */
 type Element = (Commun & { genre: 'scene'; c: Composition }) | (Commun & { genre: 'sequence'; p: Playlist });
 
-export function Plateau({ d, catalogue, setCatalogue, ouvrir, ouvrirSequence }: {
+export function Plateau({ d, genre, catalogue, setCatalogue, ouvrir }: {
   d: Donnees;
+  /** Ce que ce plateau range : les Créations ou les séquences. */
+  genre: Element['genre'];
   catalogue: number;
   setCatalogue: (n: number) => void;
   ouvrir: (id: string) => void;
-  ouvrirSequence: (id: string) => void;
 }) {
   const [glisse, setGlisse] = useState<string | null>(null);
   const [survol, setSurvol] = useState<string | null>(null);
   const [antenne, setAntenne] = useState<string | null>(null);
-  const [menuCase, setMenuCase] = useState<number | null>(null);
   const clic = useRef<{ id: string; minuterie: ReturnType<typeof setTimeout> } | null>(null);
 
-  const elements = useMemo<Element[]>(() => [
-    ...d.compositions.map((c) => ({ genre: 'scene' as const, id: c.id, catalogue: c.catalogue, place: c.place, titre: c.titre, equipe: c.equipe, publie: c.publie, enAttente: c.enAttente, c })),
-    ...d.playlists.filter((p) => p.catalogue != null).map((p) => ({ genre: 'sequence' as const, id: p.id, catalogue: p.catalogue!, place: p.place ?? 0, titre: p.titre, equipe: p.equipe, publie: p.publie, enAttente: p.enAttente, p })),
-  ], [d.compositions, d.playlists]);
+  const premierCatalogue = d.catalogues[0]?.numero ?? 1;
+  const elements = useMemo<Element[]>(() => (genre === 'scene'
+    ? d.compositions.map((c) => ({ genre: 'scene' as const, id: c.id, catalogue: c.catalogue, place: c.place, titre: c.titre, equipe: c.equipe, publie: c.publie, enAttente: c.enAttente, c }))
+    // Une séquence pas encore rangée s'affiche dans le premier catalogue.
+    : d.playlists.map((p) => ({ genre: 'sequence' as const, id: p.id, catalogue: p.catalogue ?? premierCatalogue, place: p.place ?? 0, titre: p.titre, equipe: p.equipe, publie: p.publie, enAttente: p.enAttente, p }))),
+  [d.compositions, d.playlists, genre, premierCatalogue]);
 
   // Onglets : ceux de l'équipe, plus ceux qu'utiliserait encore un contenu personnel.
   const onglets = useMemo<Catalogue[]>(() => {
@@ -89,24 +92,23 @@ export function Plateau({ d, catalogue, setCatalogue, ouvrir, ouvrirSequence }: 
     const minuterie = setTimeout(() => { clic.current = null; void diffuser(e); }, DELAI_DOUBLE_CLIC);
     clic.current = { id: e.id, minuterie };
   };
-  const modifier = (e: { genre: Element['genre']; id: string }) => (e.genre === 'scene' ? ouvrir(e.id) : ouvrirSequence(e.id));
+  const modifier = (e: { id: string }) => ouvrir(e.id);
   const surDoubleClic = (e: Element) => {
     if (clic.current) clearTimeout(clic.current.minuterie);
     clic.current = null;
     if (modifiable(e)) return modifier(e);
-    const quoi = e.genre === 'scene' ? 'une scène' : 'une séquence';
+    const quoi = e.genre === 'scene' ? 'une Création' : 'une séquence';
     if (confirm(`« ${e.titre} » est ${quoi} de l’équipe.\n\nCréer ta propre copie pour la modifier ? L’original reste dans le catalogue.`)) void copier(e, true);
   };
 
-  const creer = async (place: number, genre: Element['genre']) => {
-    setMenuCase(null);
+  const creer = async (place: number) => {
     const id = nouvelId();
     const r = genre === 'scene'
       ? await fdj().enregistrerComposition({ ...nouvelleComposition(id, catalogue, place), equipe: d.admin, publie: false })
       : await fdj().enregistrerPlaylist({ id, titre: 'Nouvelle séquence', elements: [], boucle: true, modifieLe: '', catalogue, place, equipe: d.admin, publie: false });
     if (!r.ok) return d.signaler(r.message);
     await d.recharger();
-    modifier({ genre, id });
+    modifier({ id });
   };
   /** Copie : privée pour un Admin, personnelle pour un User (l'original ne bouge pas). */
   const copier = async (e: Element, ouvrirEnSuite = false) => {
@@ -119,7 +121,7 @@ export function Plateau({ d, catalogue, setCatalogue, ouvrir, ouvrirSequence }: 
       : await fdj().enregistrerPlaylist({ ...structuredClone(e.p), ...commun });
     if (!r.ok) return d.signaler(r.message);
     await d.recharger();
-    if (ouvrirEnSuite) modifier({ genre: e.genre, id });
+    if (ouvrirEnSuite) modifier({ id });
   };
   const supprimer = async (e: Element) => {
     const avert = e.equipe && e.publie ? '\n\nElle disparaîtra aussi de tous les postes.' : '';
@@ -138,8 +140,9 @@ export function Plateau({ d, catalogue, setCatalogue, ouvrir, ouvrirSequence }: 
   return (
     <section className="plateau">
       <Onglets d={d} onglets={onglets} catalogue={catalogue} setCatalogue={setCatalogue} survol={survol} setSurvol={setSurvol}
-        glisse={glisse} deposer={(n) => void deposer(n, null)} vide={(n) => !elements.some((e) => e.catalogue === n)} />
-      <ul className="cases" style={{ gridTemplateColumns: `repeat(${COLONNES}, minmax(0, 1fr))` }} onPointerLeave={() => setMenuCase(null)}>
+        glisse={glisse} deposer={(n) => void deposer(n, null)} genre={genre}
+        vide={(n) => !d.compositions.some((c) => c.catalogue === n) && !d.playlists.some((p) => p.catalogue === n)} />
+      <ul className="cases" style={{ gridTemplateColumns: `repeat(${COLONNES}, minmax(0, 1fr))` }}>
         {Array.from({ length: nbCases }, (_, place) => {
           const e = parCase.get(place);
           const cle = `case-${place}`;
@@ -151,14 +154,9 @@ export function Plateau({ d, catalogue, setCatalogue, ouvrir, ouvrirSequence }: 
           if (!e) {
             return (
               <li key={cle} className={`case vide ${survol === cle ? 'cible' : ''}`} {...cibler}>
-                {menuCase === place
-                  ? (
-                    <div className="choix-creation">
-                      <button type="button" onClick={() => void creer(place, 'scene')}>+ Scène</button>
-                      <button type="button" className="secondaire" onClick={() => void creer(place, 'sequence')}>+ Séquence</button>
-                    </div>
-                  )
-                  : <button type="button" className="ajouter-scene" onClick={() => setMenuCase(place)} aria-label={`Ajouter (case ${place + 1})`}>+</button>}
+                <button type="button" className="ajouter-scene" onClick={() => void creer(place)}
+                  title={genre === 'scene' ? 'Nouvelle Création' : 'Nouvelle séquence'}
+                  aria-label={`${genre === 'scene' ? 'Nouvelle Création' : 'Nouvelle séquence'} (case ${place + 1})`}>+</button>
               </li>
             );
           }
@@ -202,8 +200,8 @@ export function publiesEnPlus(r: Record<string, number>): string | null {
   return parties.length ? `Publiés en même temps : ${parties.join(' et ')}.` : null;
 }
 
-/** Image d'une séquence : son premier élément. */
-function vignette(e: Element, d: Donnees): Scene {
+/** Image d'une tuile ; pour une séquence, sa première Création. */
+export function vignette(e: Element, d: Donnees): Scene {
   if (e.genre === 'scene') return sceneDeComposition(e.c, d.medias);
   const premier = e.p.elements[0]?.source;
   if (!premier) return { genre: 'noir' };
@@ -217,8 +215,8 @@ function vignette(e: Element, d: Donnees): Scene {
   return c ? sceneDeComposition(c, d.medias) : { genre: 'noir' };
 }
 
-function Onglets({ d, onglets, catalogue, setCatalogue, survol, setSurvol, glisse, deposer, vide }: {
-  d: Donnees; onglets: Catalogue[]; catalogue: number; setCatalogue: (n: number) => void;
+function Onglets({ d, onglets, catalogue, setCatalogue, survol, setSurvol, glisse, deposer, vide, genre }: {
+  d: Donnees; onglets: Catalogue[]; catalogue: number; setCatalogue: (n: number) => void; genre: Element['genre'];
   survol: string | null; setSurvol: (s: string | null) => void; glisse: string | null;
   deposer: (n: number) => void; vide: (n: number) => boolean;
 }) {
@@ -283,7 +281,7 @@ function Onglets({ d, onglets, catalogue, setCatalogue, survol, setSurvol, gliss
       })}
       {d.admin && <button type="button" className="ajout-onglet" title="Ajouter un catalogue" aria-label="Ajouter un catalogue" onClick={() => void ajouter()}>+</button>}
       <span className="aide doux petit-texte">
-        Clic : à l’antenne · Double-clic : modifier · Glisser : ranger
+        {genre === 'scene' ? 'Clic : à l’antenne' : 'Clic : lancer la séquence'} · Double-clic : {genre === 'scene' ? 'modifier' : 'ouvrir'} · Glisser : ranger
         {d.admin && ' · Double-clic sur un onglet : renommer'}
       </span>
     </div>

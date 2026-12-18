@@ -6,7 +6,7 @@ import { duree, fdj, heure } from './outils';
 import { Mediatheque } from './Mediatheque';
 import { Plateau } from './Plateau';
 import { Editeur } from './Editeur';
-import { Playlists } from './Playlists';
+import { EditeurSequence } from './Playlists';
 
 const ROLES = { super_admin: 'Super Admin', admin: 'Admin', user: 'User' } as const;
 type Onglet = 'thematiques' | 'medias' | 'sequences' | 'jeux' | 'utilitaires';
@@ -38,6 +38,7 @@ export function Principal({ etat }: { etat: EtatApp }) {
   const [alerte, setAlerte] = useState<{ texte: string; info?: boolean } | null>(null);
   const [catalogues, setCatalogues] = useState<Catalogue[]>([]);
   const [sequence, setSequence] = useState<string | null>(null);
+  const [catalogueSeq, setCatalogueSeq] = useState(1);
 
   const recharger = useCallback(async () => {
     const [m, c, p, k] = await Promise.all([fdj().catalogue(), fdj().compositions(), fdj().playlists(), fdj().catalogues()]);
@@ -62,7 +63,6 @@ export function Principal({ etat }: { etat: EtatApp }) {
     signaler: (texte) => setAlerte({ texte }),
     informer: (texte) => { if (texte) setAlerte({ texte, info: true }); },
   };
-  const ouvrirSequence = (id: string) => { setSequence(id); setOnglet('sequences'); };
   const s = etat.synchro;
 
   return (
@@ -71,7 +71,7 @@ export function Principal({ etat }: { etat: EtatApp }) {
         <div className="marque">FDJ Events</div>
         <nav className="onglets" aria-label="Contenus">
           {ONGLETS.map(([id, libelle]) => (
-            <button key={id} type="button" aria-current={onglet === id ? 'page' : undefined} onClick={() => { setOnglet(id); setEdition(null); }}>{libelle}</button>
+            <button key={id} type="button" aria-current={onglet === id ? 'page' : undefined} onClick={() => { setOnglet(id); setEdition(null); setSequence(null); }}>{libelle}</button>
           ))}
         </nav>
         <div className="etat-reseau">
@@ -97,9 +97,11 @@ export function Principal({ etat }: { etat: EtatApp }) {
         <main className={`contenu ${onglet === 'thematiques' && edition ? 'edition' : ''}`}>
           {onglet === 'thematiques' && (edition
             ? <Editeur key={edition} d={donnees} id={edition} fermer={() => setEdition(null)} />
-            : <Plateau d={donnees} catalogue={catalogue} setCatalogue={setCatalogue} ouvrir={setEdition} ouvrirSequence={ouvrirSequence} />)}
+            : <Plateau d={donnees} genre="scene" catalogue={catalogue} setCatalogue={setCatalogue} ouvrir={setEdition} />)}
           {onglet === 'medias' && <Mediatheque d={donnees} />}
-          {onglet === 'sequences' && <Playlists d={donnees} selection={sequence} setSelection={setSequence} />}
+          {onglet === 'sequences' && (sequence
+            ? <EditeurSequence key={sequence} d={donnees} id={sequence} fermer={() => setSequence(null)} ouvrir={setSequence} />
+            : <Plateau d={donnees} genre="sequence" catalogue={catalogueSeq} setCatalogue={setCatalogueSeq} ouvrir={setSequence} />)}
           {onglet === 'jeux' && <Bientot titre="Jeux" texte="Illiko, la roue, le coffre-fort, le compteur, les chronos… Les jeux arrivent dans une prochaine version." />}
           {onglet === 'utilitaires' && <Bientot titre="Utilitaires" texte="Chronos, compte à rebours et autres outils d’animation arrivent dans une prochaine version." />}
         </main>

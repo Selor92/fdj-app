@@ -20,7 +20,6 @@ function Vignette({ m }: { m: MediaLocal }) {
 export function Mediatheque({ d }: { d: Donnees }) {
   const [filtre, setFiltre] = useState<TypeMedia | ''>('');
   const [recherche, setRecherche] = useState('');
-  const [boucle, setBoucle] = useState(true);
   const [statut, setStatut] = useState<'' | 'publie' | 'prive'>('');
   const [occupe, setOccupe] = useState<string | null>(null);
   const liste = useMemo(() => {
@@ -42,13 +41,6 @@ export function Mediatheque({ d }: { d: Donnees }) {
   };
   const ajouter = () => action('ajout', () => fdj().ajouterMedias());
 
-  const diffuser = async (m: MediaLocal) => {
-    if (!m.disponible) return d.signaler('Ce média n’est pas encore téléchargé sur le poste.');
-    if (m.type === 'son') return fdj().jouerSon(m.id);
-    const r = await fdj().diffuser({ genre: 'media', mediaId: m.id }, { boucle });
-    if (!r.ok) d.signaler(r.message);
-  };
-
   return (
     <section>
       <div className="outils">
@@ -64,7 +56,6 @@ export function Mediatheque({ d }: { d: Donnees }) {
             <option value="prive">Privés</option>
           </select>
         )}
-        <label className="case"><input type="checkbox" checked={boucle} onChange={(e) => setBoucle(e.target.checked)} /> Vidéos en boucle</label>
       </div>
       {d.admin && (
         <div className="bandeau-admin">
@@ -79,16 +70,13 @@ export function Mediatheque({ d }: { d: Donnees }) {
       <ul className="grille">
         {liste.map((m) => (
           <li key={m.id}>
-            <button type="button" className="carte-media" onDoubleClick={() => void diffuser(m)} title="Double-clic pour diffuser">
+            <div className="carte-media">
               <Vignette m={m} />
               <span className="titre-media">{m.titre}</span>
               <span className="doux petit-texte">
                 {d.admin && <span className={`pastille ${m.publie ? 'ok' : 'neutre'}`}>{m.publie ? 'Publié' : 'Privé'}</span>} {TYPES[m.type]} · {tailleLisible(m.taille)}
               </span>
-            </button>
-            <button type="button" className="petit diffuser" disabled={!m.disponible} onClick={() => void diffuser(m)}>
-              {m.type === 'son' ? 'Jouer' : 'Diffuser'}
-            </button>
+            </div>
             {d.admin && (
               <div className="ligne">
                 <button type="button" className={m.publie ? 'secondaire petit' : 'petit vert'} disabled={occupe === m.id}
