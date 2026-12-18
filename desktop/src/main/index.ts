@@ -16,7 +16,9 @@ import { estPosteRevoque, Session } from './session.js';
 import { GestionSortie } from './sortie.js';
 
 const DOSSIER_RENDU = join(__dirname, 'renderer');
-const INTERVALLE_SYNCHRO_MS = 5 * 60 * 1000;
+// Vérification légère (liste des médias) ; seuls les fichiers nouveaux sont téléchargés.
+const INTERVALLE_SYNCHRO_MS = 60 * 1000;
+const DELAI_SYNCHRO_FOCUS_MS = 15 * 1000;
 const INTERVALLE_RECONNEXION_MS = 60 * 1000;
 
 // Dossier de données séparé (tests, ou plusieurs profils sur un même PC).
@@ -347,6 +349,11 @@ function creerConsole(): void {
   });
   securiserFenetre(consoleFenetre);
   consoleFenetre.once('ready-to-show', () => consoleFenetre?.show());
+  // Retour sur la fenêtre : on vérifie tout de suite s'il y a du nouveau (au plus toutes les 15 s).
+  consoleFenetre.on('focus', () => {
+    const derniere = etat.synchro.derniere ? Date.parse(etat.synchro.derniere) : 0;
+    if (etat.phase === 'pret' && etat.enLigne && !session.doitChangerMotDePasse && Date.now() - derniere > DELAI_SYNCHRO_FOCUS_MS) void synchroniser();
+  });
   consoleFenetre.on('closed', () => {
     consoleFenetre = null;
     app.quit();

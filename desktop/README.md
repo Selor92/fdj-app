@@ -5,7 +5,7 @@ Application Windows (Electron + React) installée sur les PC des tournées. Elle
 ## Ce que fait cette première version
 - **Enrôlement du poste** : un Admin crée le poste dans le portail web (onglet Postes) et donne le code `XXXX-XXXX-XXXX` à saisir au premier lancement. Le poste reçoit un secret qui reste dans le coffre chiffré de Windows (DPAPI).
 - **Connexion** : e-mail + mot de passe + code de l'application d'authentification (TOTP). Première connexion : QR code à scanner puis choix du mot de passe. Les comptes qui n'ont que des passkeys doivent ajouter une application TOTP depuis le portail.
-- **Médiathèque** : les médias **publiés** dans le portail sont téléchargés automatiquement (au démarrage puis toutes les 5 min), vérifiés (SHA-256) et stockés **chiffrés** (AES-256) sur le disque. Ce qui est dépublié est effacé du poste.
+- **Médiathèque** : les médias **publiés** dans le portail sont téléchargés automatiquement (au démarrage, chaque minute et au retour sur la fenêtre), vérifiés (SHA-256) et stockés **chiffrés** (AES-256) sur le disque. Ce qui est dépublié est effacé du poste.
 - **Hors ligne** : sans réseau, l'app démarre sur le contenu déjà synchronisé (jusqu'à 30 jours après la dernière connexion réussie) et retente la connexion chaque minute.
 - **Diffusion** : fenêtre de sortie plein écran sur le 2e écran (scène 1920×1080 avec bandes noires si besoin), fondu entre deux contenus, vidéo en boucle ou non, lecture/pause, position, volume, sons (jingles) par-dessus l'image, bouton **Noir**. Un seul écran : la sortie s'ouvre en fenêtre pour préparer.
 - **Outil texte** : texte multi-ligne, police, taille, couleurs, alignement, position, gras/italique/ombre, sur fond uni ou sur une image/vidéo de la médiathèque (composite), avec aperçu exact.

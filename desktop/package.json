@@ -1,7 +1,7 @@
 {
   "name": "fdj-desktop",
   "productName": "FDJ Events",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "App des postes FDJ Events : diffusion de médias, textes et playlists sur un 2e écran",
   "author": "FDJ Events",
