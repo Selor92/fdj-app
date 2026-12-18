@@ -201,13 +201,21 @@ export async function routesAuth(app: FastifyInstance): Promise<void> {
   app.post('/mfa/totp/initier', { config: LIMITE_AUTH }, async (req) => {
     const corps = z.object(champsEnrolement).parse(req.body ?? {});
     const a = await acteurEnrolement(ctx, req, corps);
-    const [t] = await ctx.pool.query('SELECT active FROM mfa_totp WHERE compte_id = ?', [a.compteId]);
+    const [t] = await ctx.pool.query(
+      'SELECT active, secret_chiffre, cree_le > NOW(3) - INTERVAL 30 MINUTE AS recent FROM mfa_totp WHERE compte_id = ?', [a.compteId]);
     if (t?.active) throw conflit('totp_deja_actif', 'Une application d’authentification est déjà configurée.');
-    const secret = nouveauSecretTotp();
-    await ctx.pool.query(
-      'REPLACE INTO mfa_totp (compte_id, secret_chiffre, active) VALUES (?, ?, 0)',
-      [a.compteId, chiffrer(ctx.config.cleChiffrement, secret)],
-    );
+    // Si la personne revient sur l'écran (retour, reconnexion), on lui remontre le même QR code :
+    // sinon celui déjà scanné ne marche plus alors que son application le garde, et ses codes sont refusés.
+    let secret: string;
+    if (t?.recent) {
+      secret = dechiffrer(ctx.config.cleChiffrement, t.secret_chiffre);
+    } else {
+      secret = nouveauSecretTotp();
+      await ctx.pool.query(
+        'REPLACE INTO mfa_totp (compte_id, secret_chiffre, active) VALUES (?, ?, 0)',
+        [a.compteId, chiffrer(ctx.config.cleChiffrement, secret)],
+      );
+    }
     const [c] = await ctx.pool.query('SELECT email FROM comptes WHERE id = ?', [a.compteId]);
     const uri = uriOtpauth(secret, c.email, ctx.config.nomService);
     // QR code en SVG (image data:) pour le scanner avec l'application d'authentification.
