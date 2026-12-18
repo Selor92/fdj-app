@@ -6,7 +6,8 @@ import { fdj, tailleLisible } from './outils';
 
 const TYPES: Record<TypeMedia, string> = { image: 'Image', video: 'Vidéo', son: 'Son' };
 
-export const urlMedia = (id: string) => `fdj-media://m/${encodeURIComponent(id)}`;
+export { urlMedia } from './scenes';
+import { urlMedia } from './scenes';
 
 function Vignette({ m }: { m: MediaLocal }) {
   if (!m.disponible) return <div className="vignette vide">Téléchargement…</div>;

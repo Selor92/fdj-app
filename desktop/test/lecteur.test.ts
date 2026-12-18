@@ -7,7 +7,7 @@ function monter(scenes: Record<string, Scene | null>) {
   const etats: Array<EtatPlaylist | null> = [];
   const minuteries: Array<() => void> = [];
   const l = new LecteurPlaylist({
-    scene: (s: Source) => scenes[s.genre === 'media' ? s.mediaId : s.texteId] ?? null,
+    scene: (s: Source) => scenes[s.genre === 'media' ? s.mediaId : s.genre === 'composition' ? s.compositionId : s.texteId] ?? null,
     afficher: (s) => affiches.push(s.genre === 'noir' ? 'noir' : s.titre),
     etat: (e) => etats.push(e),
     minuterie: { poser: (fn) => { minuteries.push(fn); return minuteries.length - 1; }, annuler: (i) => { minuteries[i as number] = () => undefined; } },
@@ -16,14 +16,14 @@ function monter(scenes: Record<string, Scene | null>) {
   return { l, affiches, etats, tic };
 }
 
-const el = (id: string, genre: 'media' | 'texte' = 'media') => ({ id, duree: 5, source: genre === 'media' ? { genre, mediaId: id } as const : { genre, texteId: id } as const });
+const el = (id: string, genre: 'media' | 'composition' = 'media') => ({ id, duree: 5, source: genre === 'media' ? { genre, mediaId: id } as const : { genre, compositionId: id } as const });
 const img = (t: string): Scene => ({ genre: 'image', url: 'x', titre: t });
 const vid = (t: string): Scene => ({ genre: 'video', url: 'x', titre: t, boucle: false });
 
 describe('lecteur de playlist', () => {
   it('enchaîne images (minuterie) et vidéos (fin de lecture), puis boucle', () => {
     const { l, affiches, tic } = monter({ a: img('A'), v: vid('V'), t: img('T') });
-    const p: Playlist = { id: 'p', titre: 'P', boucle: true, modifieLe: '', elements: [el('a'), el('v'), el('t', 'texte')] };
+    const p: Playlist = { id: 'p', titre: 'P', boucle: true, modifieLe: '', elements: [el('a'), el('v'), el('t', 'composition')] };
     l.lancer(p);
     tic();
     expect(affiches).toEqual(['A', 'V']);

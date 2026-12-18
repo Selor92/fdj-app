@@ -1,11 +1,12 @@
 // Processus principal de l'app des postes FDJ Events.
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, powerSaveBlocker, type IpcMainInvokeEvent } from 'electron';
 import { createHash, randomBytes } from 'node:crypto';
-import { createReadStream, mkdirSync, rmSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 import type {
-  CommandeSortie, EtatApp, EtatLecture, EtatPlaylist, Media, Playlist, Resultat, Scene, Source, Texte,
+  CommandeSortie, Composition, CoucheRendue, EtatApp, EtatLecture, EtatPlaylist, Media, MediaRendu, Playlist, Resultat, Scene, Source, Texte,
 } from '../shared/types.js';
+import { catalogueValide, migrerPlaylists, migrerTextes } from '../shared/compositions.js';
 import { CacheMedias, FichierChiffre } from './cache.js';
 import { ClientApi, ErreurApi, ErreurReseau, normaliserServeur } from './client.js';
 import { Coffre } from './coffre.js';
@@ -38,7 +39,7 @@ let session: Session;
 let cache: CacheMedias | null = null;
 let sortie: GestionSortie;
 let lecteur: LecteurPlaylist;
-let textes: FichierChiffre<Texte[]> | null = null;
+let compositions: FichierChiffre<Composition[]> | null = null;
 let playlists: FichierChiffre<Playlist[]> | null = null;
 let minuterieSynchro: NodeJS.Timeout | null = null;
 
@@ -71,7 +72,7 @@ function publierEtat(maj: Partial<EtatApp> = {}): void {
 
 // ---------- Cache et données locales ----------
 
-/** Ouvre le cache du poste et les données (textes, playlists) de l'utilisateur connecté. */
+/** Ouvre le cache du poste et les données (scènes, playlists) de l'utilisateur connecté. */
 function ouvrirDonnees(): void {
   const d = session.donnees;
   let cle = d.cleCache;
@@ -86,14 +87,30 @@ function ouvrirDonnees(): void {
   if (u) {
     const dossier = join(app.getPath('userData'), 'donnees', createHash('sha256').update(u.email).digest('hex').slice(0, 16));
     mkdirSync(dossier, { recursive: true });
-    textes = new FichierChiffre(join(dossier, 'textes.bin'), k, () => []);
+    compositions = new FichierChiffre(join(dossier, 'compositions.bin'), k, () => []);
     playlists = new FichierChiffre(join(dossier, 'playlists.bin'), k, () => []);
+    migrerAnciensTextes(join(dossier, 'textes.bin'), k);
+  }
+}
+
+/** 0.3 : les textes de l'ancien outil deviennent des scènes (le fichier d'origine est gardé). */
+function migrerAnciensTextes(chemin: string, cle: Buffer): void {
+  if (!compositions || !playlists || !existsSync(chemin)) return;
+  try {
+    const textes = new FichierChiffre<Texte[]>(chemin, cle, () => []).lire();
+    const nouvelles = migrerTextes(textes, compositions.lire());
+    if (nouvelles.length) compositions.ecrire([...compositions.lire(), ...nouvelles]);
+    const p = migrerPlaylists(playlists.lire());
+    if (p.modifiee) playlists.ecrire(p.playlists);
+    renameSync(chemin, `${chemin}.converti`);
+  } catch (e) {
+    console.error('Conversion des textes impossible', e);
   }
 }
 
 function fermerDonnees(): void {
   lecteur.arreter();
-  textes = null;
+  compositions = null;
   playlists = null;
 }
 
@@ -183,6 +200,13 @@ async function entrer(enLigne: boolean): Promise<void> {
 
 // ---------- Diffusion ----------
 
+function mediaRendu(id: string | null): MediaRendu | null {
+  if (!id) return null;
+  const f = cache?.trouver(id);
+  if (!f || (f.media.type !== 'image' && f.media.type !== 'video')) return null;
+  return { type: f.media.type, url: urlMedia(f.media.id) };
+}
+
 function scenePour(source: Source, boucle: boolean): Scene | null {
   if (source.genre === 'media') {
     const f = cache?.trouver(source.mediaId);
@@ -191,14 +215,19 @@ function scenePour(source: Source, boucle: boolean): Scene | null {
     if (f.media.type === 'video') return { genre: 'video', url: urlMedia(f.media.id), titre: f.media.titre, boucle };
     return null;
   }
-  const t = textes?.lire().find((x) => x.id === source.texteId);
-  if (!t) return null;
-  let fond: { type: 'image' | 'video'; url: string } | null = null;
-  if (t.style.fondMediaId) {
-    const f = cache?.trouver(t.style.fondMediaId);
-    if (f && (f.media.type === 'image' || f.media.type === 'video')) fond = { type: f.media.type, url: urlMedia(f.media.id) };
+  const id = source.genre === 'composition' ? source.compositionId : source.texteId;
+  const c = compositions?.lire().find((x) => x.id === id);
+  if (!c) return null;
+  const couches: CoucheRendue[] = [];
+  for (const k of c.couches) {
+    if (!k.visible) continue;
+    if (k.genre === 'texte') couches.push(k);
+    else {
+      const media = mediaRendu(k.mediaId);
+      if (media) couches.push({ ...k, media });
+    }
   }
-  return { genre: 'texte', titre: t.titre, contenu: t.contenu, style: t.style, fond };
+  return { genre: 'composition', titre: c.titre, fond: { couleur: c.fond.couleur, media: mediaRendu(c.fond.mediaId) }, couches };
 }
 
 // ---------- IPC ----------
@@ -317,14 +346,14 @@ function brancherIpc(): void {
     return null;
   }));
 
-  gerer('textes', () => textes?.lire() ?? []);
-  gerer('enregistrerTexte', (t: Texte) => {
-    const f = exiger(textes);
-    const liste = f.lire().filter((x) => x.id !== t.id);
-    f.ecrire([...liste, { ...t, modifieLe: new Date().toISOString() }]);
+  gerer('compositions', () => compositions?.lire() ?? []);
+  gerer('enregistrerComposition', (c: Composition) => {
+    const f = exiger(compositions);
+    const liste = f.lire().filter((x) => x.id !== c.id);
+    f.ecrire([...liste, { ...c, catalogue: catalogueValide(c.catalogue), modifieLe: new Date().toISOString() }]);
   });
-  gerer('supprimerTexte', (id: string) => {
-    const f = exiger(textes);
+  gerer('supprimerComposition', (id: string) => {
+    const f = exiger(compositions);
     f.ecrire(f.lire().filter((x) => x.id !== id));
   });
   gerer('playlists', () => playlists?.lire() ?? []);
