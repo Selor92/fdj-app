@@ -353,6 +353,7 @@ function ongletsDisponibles() {
     admin && ['medias', 'Médiathèque'],
     admin && ['postes', 'Postes'],
     admin && ['journal', 'Journal'],
+    etat.moi.role === 'super_admin' && ['versions', 'Versions de l’app'],
     ['moi', 'Mon compte'],
   ].filter(Boolean);
 }
@@ -378,7 +379,7 @@ function ecranPrincipal() {
       h('div', { class: 'qui' }, h('span', {}, etat.moi.nom), pastille(ROLES[etat.moi.role], `role-${etat.moi.role}`), deconnexion)),
     zone,
   );
-  const vues = { comptes: vueComptes, medias: vueMedias, postes: vuePostes, journal: vueJournal, moi: vueMoi };
+  const vues = { comptes: vueComptes, medias: vueMedias, postes: vuePostes, journal: vueJournal, versions: vueVersions, moi: vueMoi };
   (vues[etat.onglet] ?? vueMoi)(zone).catch((e) => {
     if (e.code !== 'session') zone.replaceChildren(message('erreur', e.message));
   });
@@ -483,12 +484,15 @@ function tailleLisible(o) {
 
 /** Envoi d'un fichier avec suivi de progression (XMLHttpRequest, que fetch ne permet pas). */
 async function envoyerFichier(fichier, titre, progression) {
-  if (!etat.acces || Date.now() > etat.accesExpireA) await rafraichirAcces();
   const mime = fichier.type || MIME_PAR_EXTENSION[fichier.name.split('.').pop().toLowerCase()] || 'application/octet-stream';
-  const params = new URLSearchParams({ titre, nom: fichier.name });
+  return envoyerVers(`/medias?${new URLSearchParams({ titre, nom: fichier.name })}`, fichier, mime, progression);
+}
+
+async function envoyerVers(url, fichier, mime, progression) {
+  if (!etat.acces || Date.now() > etat.accesExpireA) await rafraichirAcces();
   return new Promise((resoudre, rejeter) => {
     const x = new XMLHttpRequest();
-    x.open('POST', `/medias?${params}`);
+    x.open('POST', url);
     x.setRequestHeader('authorization', `Bearer ${etat.acces}`);
     x.setRequestHeader('content-type', mime);
     x.upload.addEventListener('progress', (e) => { if (e.lengthComputable) progression(e.loaded / e.total); });
@@ -597,6 +601,77 @@ async function vueMedias(zone) {
   await charger();
 }
 
+// ----- Versions de l'app (Super Admins) -----
+
+async function vueVersions(zone) {
+  const retour = h('div');
+  const erreur = h('div');
+  const liste = h('div', { class: 'defilement' }, h('p', { class: 'vide' }, 'Chargement…'));
+  const barre = h('progress', { max: 1, value: 0, hidden: true });
+  const champFichier = h('input', { id: 'v-fichier', type: 'file', accept: '.exe', required: true });
+  const champVersion = h('input', { id: 'v-version', required: true, pattern: '\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.]+)?', placeholder: '0.4.0' });
+  const champNotes = h('input', { id: 'v-notes', maxlength: 2000, placeholder: 'ce qui change (affiché dans l’app)' });
+  champFichier.addEventListener('change', () => {
+    const m = champFichier.files[0]?.name.match(/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)/);
+    if (m && !champVersion.value) champVersion.value = m[1];
+  });
+  const form = h('form', {},
+    h('p', { class: 'doux' }, 'Dépose ici l’installateur Windows fabriqué par GitHub (FDJ-Events-x.y.z-installation.exe), puis publie-le. Au lancement, chaque poste installe la version publiée tout seul. Si l’app tourne déjà, l’animateur voit un bandeau et la mise à jour se fait à la fermeture, ou tout de suite sur son clic.'),
+    h('div', { class: 'ligne-formulaire' },
+      h('div', {}, h('label', { for: 'v-fichier' }, 'Installateur (.exe)'), champFichier),
+      h('div', {}, h('label', { for: 'v-version' }, 'Version'), champVersion),
+      h('div', {}, h('label', { for: 'v-notes' }, 'Notes'), champNotes),
+      h('div', {}, h('button', { type: 'submit' }, 'Déposer'))),
+    barre, erreur);
+  surSoumission(form, erreur, async () => {
+    const f = champFichier.files[0];
+    barre.hidden = false;
+    try {
+      retour.replaceChildren(message('info', `Envoi de « ${f.name} » (${tailleLisible(f.size)})…`));
+      const params = new URLSearchParams({ version: champVersion.value.trim(), notes: champNotes.value.trim() });
+      await envoyerVers(`/versions?${params}`, f, 'application/octet-stream', (p) => { barre.value = p; });
+      form.reset();
+      retour.replaceChildren(message('succes', 'Version déposée. Clique sur « Publier » pour l’envoyer sur tous les postes.'));
+    } finally {
+      barre.hidden = true;
+      barre.value = 0;
+      await charger();
+    }
+  });
+  zone.replaceChildren(
+    h('section', { class: 'carte' }, h('h2', {}, 'Déposer une nouvelle version'), form, retour),
+    h('section', { class: 'carte' }, h('h2', {}, 'Versions'), liste),
+  );
+
+  async function action(fn) {
+    try {
+      await fn();
+      await charger();
+    } catch (e) {
+      if (e.code !== 'session') retour.replaceChildren(message('erreur', e.message));
+    }
+  }
+
+  async function charger() {
+    const versions = await api('GET', '/versions');
+    const lignes = versions.map((v) => h('tr', {},
+      h('td', {}, h('strong', {}, v.version), h('div', { class: 'doux' }, v.nomFichier)),
+      h('td', {}, tailleLisible(v.taille)),
+      h('td', {}, v.notes || '—'),
+      h('td', {}, v.publiee ? pastille('Publiée (installée partout)', 'ok') : pastille('Non publiée', 'neutre')),
+      h('td', {}, v.creePar ?? '—', h('div', { class: 'doux' }, dateFr(v.creeLe))),
+      h('td', { class: 'actions' }, h('div', { class: 'boutons' },
+        v.publiee
+          ? h('button', { type: 'button', class: 'secondaire petit', onclick: () => action(() => api('PATCH', `/versions/${v.id}`, { publiee: false })) }, 'Dépublier')
+          : boutonConfirme('Publier', () => action(() => api('PATCH', `/versions/${v.id}`, { publiee: true })), 'petit'),
+        !v.publiee && boutonConfirme('Supprimer', () => action(() => api('DELETE', `/versions/${v.id}`)))))));
+    liste.replaceChildren(h('table', {},
+      h('thead', {}, h('tr', {}, ['Version', 'Taille', 'Notes', 'Statut', 'Déposée par', ''].map((t) => h('th', {}, t)))),
+      h('tbody', {}, lignes.length ? lignes : h('tr', {}, h('td', { colspan: 6, class: 'vide' }, 'Aucune version déposée.')))));
+  }
+  await charger();
+}
+
 // ----- Postes -----
 
 const STATUTS_POSTE = { actif: ['Actif', 'ok'], en_attente: ['En attente d’enrôlement', 'alerte'], revoque: ['Révoqué', 'ko'] };
@@ -680,6 +755,14 @@ const ACTIONS = {
   'media.ajout': 'Média ajouté',
   'media.modification': 'Média modifié',
   'media.suppression': 'Média supprimé',
+  'composition.creation': 'Scène créée',
+  'composition.publication': 'Scène publiée',
+  'composition.depublication': 'Scène dépubliée',
+  'composition.suppression': 'Scène supprimée',
+  'version.ajout': 'Version de l’app déposée',
+  'version.publication': 'Version de l’app publiée',
+  'version.depublication': 'Version de l’app dépubliée',
+  'version.suppression': 'Version de l’app supprimée',
 };
 const RESULTATS = { ok: ['OK', 'ok'], refus: ['Refusé', 'ko'], erreur: ['Erreur', 'alerte'] };
 
@@ -693,6 +776,8 @@ async function vueJournal(zone) {
     h('option', { value: 'compte' }, 'Comptes'),
     h('option', { value: 'poste' }, 'Postes'),
     h('option', { value: 'media' }, 'Médiathèque'),
+    h('option', { value: 'composition' }, 'Scènes'),
+    h('option', { value: 'version' }, 'Versions de l’app'),
     h('option', { value: 'mfa' }, 'Double authentification'),
     h('option', { value: 'session' }, 'Sessions'));
   filtre.style.width = 'auto';

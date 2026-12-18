@@ -24,3 +24,8 @@ mac:
   category: public.app-category.entertainment
 linux:
   target: dir
+# Mises à jour automatiques (electron-updater) : l'adresse réelle est celle du serveur du poste,
+# fixée au lancement ; ceci sert à produire app-update.yml dans l'installateur.
+publish:
+  provider: generic
+  url: https://fdjevents.tonylejuez.com/mises-a-jour

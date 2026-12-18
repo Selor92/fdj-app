@@ -9,8 +9,10 @@ import type {
 import { catalogueValide, migrerPlaylists, migrerTextes } from '../shared/compositions.js';
 import { CacheMedias, FichierChiffre } from './cache.js';
 import { ClientApi, ErreurApi, ErreurReseau, normaliserServeur } from './client.js';
-import { Coffre } from './coffre.js';
+import { Coffre, SERVEUR_DEFAUT } from './coffre.js';
 import { LecteurPlaylist } from './lecteur.js';
+import { ScenesEquipe, type Envoi } from './equipe.js';
+import { ETAT_MAJ_INITIAL, MisesAJour } from './miseAJour.js';
 import { brancherProtocole, declarerSchema, urlMedia } from './protocole.js';
 import { securiserFenetre } from './securite.js';
 import { estPosteRevoque, Session } from './session.js';
@@ -40,6 +42,7 @@ let cache: CacheMedias | null = null;
 let sortie: GestionSortie;
 let lecteur: LecteurPlaylist;
 let compositions: FichierChiffre<Composition[]> | null = null;
+let equipe: ScenesEquipe | null = null;
 let playlists: FichierChiffre<Playlist[]> | null = null;
 let minuterieSynchro: NodeJS.Timeout | null = null;
 
@@ -53,7 +56,11 @@ const etat: EtatApp = {
   doitChangerMotDePasse: false,
   message: null,
   synchro: { enCours: false, fait: 0, total: 0, derniere: null, erreur: null },
+  miseAJour: { ...ETAT_MAJ_INITIAL },
 };
+let maj: MisesAJour | null = null;
+/** Nouvelle vérification de version toutes les 30 minutes quand l'app reste ouverte. */
+const INTERVALLE_MAJ_MS = 30 * 60_000;
 
 function envoyerConsole(canal: string, valeur: unknown): void {
   if (consoleFenetre && !consoleFenetre.isDestroyed()) consoleFenetre.webContents.send(canal, valeur);
@@ -89,7 +96,65 @@ function ouvrirDonnees(): void {
     mkdirSync(dossier, { recursive: true });
     compositions = new FichierChiffre(join(dossier, 'compositions.bin'), k, () => []);
     playlists = new FichierChiffre(join(dossier, 'playlists.bin'), k, () => []);
+    equipe = new ScenesEquipe(
+      new FichierChiffre(join(dossier, 'equipe.bin'), k, () => []),
+      new FichierChiffre<Envoi[]>(join(dossier, 'envois-scenes.bin'), k, () => []),
+    );
     migrerAnciensTextes(join(dossier, 'textes.bin'), k);
+    if (estAdmin()) confierScenesPersonnelles();
+  }
+}
+
+const estAdmin = () => ['admin', 'super_admin'].includes(session.utilisateur?.role ?? '');
+
+/** Un Admin travaille pour l'équipe : ses scènes personnelles partent sur le VPS (privées). */
+function confierScenesPersonnelles(): void {
+  if (!compositions || !equipe) return;
+  const perso = compositions.lire();
+  if (!perso.length) return;
+  for (const c of perso) equipe.enregistrer({ ...c, equipe: true, publie: false });
+  compositions.ecrire([]);
+}
+
+/** Toutes les scènes visibles : celles de l'équipe, puis les scènes personnelles. */
+function toutesScenes(): Composition[] {
+  return [...(equipe?.lire() ?? []), ...(compositions?.lire() ?? [])];
+}
+
+const transportScenes = {
+  lister: () => session.appel<Composition[]>('GET', '/compositions'),
+  enregistrer: (c: Composition) => session.appel<{ mediasPublies?: number }>('PUT', `/compositions/${encodeURIComponent(c.id)}`, c),
+  supprimer: async (id: string) => {
+    try {
+      await session.appel('DELETE', `/compositions/${encodeURIComponent(id)}`);
+    } catch (e) {
+      if (!(e instanceof ErreurApi && e.statut === 404)) throw e;
+    }
+  },
+  estReseau: (e: unknown) => e instanceof ErreurReseau || (e instanceof ErreurApi && e.statut === 401),
+};
+
+let minuterieScenes: NodeJS.Timeout | null = null;
+/** Envoi groupé des modifications d'un Admin, peu après la dernière (l'éditeur enregistre souvent). */
+function envoyerScenesBientot(delai = 1500): void {
+  if (minuterieScenes) clearTimeout(minuterieScenes);
+  minuterieScenes = setTimeout(() => {
+    minuterieScenes = null;
+    void synchroniserScenes();
+  }, delai);
+}
+
+async function synchroniserScenes(): Promise<{ mediasPublies: number }> {
+  const e = equipe;
+  if (!e || !etat.enLigne) return { mediasPublies: 0 };
+  try {
+    const r = await e.synchroniser(transportScenes);
+    if (r.erreurs.length) publierEtat({ synchro: { ...etat.synchro, erreur: r.erreurs.join(' ; ') } });
+    return r;
+  } catch {
+    return { mediasPublies: 0 }; // hors ligne : la file sera rejouée à la prochaine synchro
+  } finally {
+    envoyerConsole('console:catalogue', null);
   }
 }
 
@@ -111,6 +176,7 @@ function migrerAnciensTextes(chemin: string, cle: Buffer): void {
 function fermerDonnees(): void {
   lecteur.arreter();
   compositions = null;
+  equipe = null;
   playlists = null;
 }
 
@@ -139,6 +205,9 @@ async function synchroniser(): Promise<void> {
     if (!cache) return;
     publierEtat({ synchro: { ...etat.synchro, enCours: true, fait: 0, total: 0, erreur: null } });
     try {
+      // Scènes de l'équipe d'abord (une scène publiée publie aussi ses médias).
+      let erreursScenes: string[] = [];
+      if (equipe) erreursScenes = (await equipe.synchroniser(transportScenes)).erreurs;
       // Users : le serveur ne renvoie que le publié. Admins : tout, privé compris (tag dans la console).
       const publies = await session.appel<Media[]>('GET', '/medias');
       const c = cache;
@@ -149,7 +218,7 @@ async function synchroniser(): Promise<void> {
       coffre.ecrire({ ...coffre.lire(), derniereSynchro: derniere });
       publierEtat({
         enLigne: true,
-        synchro: { enCours: false, fait: r.telecharges, total: r.telecharges, derniere, erreur: r.erreurs.length ? r.erreurs.join(' ; ') : null },
+        synchro: { enCours: false, fait: r.telecharges, total: r.telecharges, derniere, erreur: [...erreursScenes, ...r.erreurs].join(' ; ') || null },
       });
     } catch (e) {
       if (estPosteRevoque(e)) return posteRevoque();
@@ -216,7 +285,7 @@ function scenePour(source: Source, boucle: boolean): Scene | null {
     return null;
   }
   const id = source.genre === 'composition' ? source.compositionId : source.texteId;
-  const c = compositions?.lire().find((x) => x.id === id);
+  const c = toutesScenes().find((x) => x.id === id);
   if (!c) return null;
   const couches: CoucheRendue[] = [];
   for (const k of c.couches) {
@@ -299,7 +368,6 @@ function brancherIpc(): void {
   gerer('synchroniser', () => synchroniser());
   gerer('catalogue', () => cache?.medias() ?? []);
 
-  const estAdmin = () => ['admin', 'super_admin'].includes(session.utilisateur?.role ?? '');
   gerer('ajouterMedias', () => resultat(async () => {
     if (!estAdmin()) throw new Error('Réservé aux Admins.');
     const choix = await dialog.showOpenDialog(consoleFenetre!, {
@@ -346,16 +414,46 @@ function brancherIpc(): void {
     return null;
   }));
 
-  gerer('compositions', () => compositions?.lire() ?? []);
-  gerer('enregistrerComposition', (c: Composition) => {
-    const f = exiger(compositions);
-    const liste = f.lire().filter((x) => x.id !== c.id);
-    f.ecrire([...liste, { ...c, catalogue: catalogueValide(c.catalogue), modifieLe: new Date().toISOString() }]);
+  gerer('installerMiseAJour', async () => {
+    await coffre.vider();
+    maj?.installerMaintenant();
   });
-  gerer('supprimerComposition', (id: string) => {
+  gerer('continuerSansMiseAJour', () => maj?.continuerSansAttendre());
+  gerer('compositions', () => toutesScenes());
+  gerer('enregistrerComposition', (c: Composition) => resultat(async () => {
+    const propre: Composition = { ...c, catalogue: catalogueValide(c.catalogue), modifieLe: new Date().toISOString() };
+    if (estAdmin()) {
+      exiger(equipe).enregistrer({ ...propre, equipe: true, publie: !!c.publie });
+      envoyerScenesBientot();
+      return null;
+    }
+    if (c.equipe || equipe?.trouver(c.id)) throw new Error('Scène de l’équipe : fais-en une copie pour la modifier.');
+    const f = exiger(compositions);
+    f.ecrire([...f.lire().filter((x) => x.id !== c.id), { ...propre, equipe: false, publie: undefined }]);
+    return null;
+  }));
+  gerer('supprimerComposition', (id: string) => resultat(async () => {
+    if (equipe?.trouver(id)) {
+      if (!estAdmin()) throw new Error('Seul un Admin peut supprimer une scène de l’équipe.');
+      equipe.supprimer(id);
+      envoyerScenesBientot(200);
+      return null;
+    }
     const f = exiger(compositions);
     f.ecrire(f.lire().filter((x) => x.id !== id));
-  });
+    return null;
+  }));
+  gerer('publierComposition', (id: string, publie: boolean) => resultat(async () => {
+    if (!estAdmin()) throw new Error('Réservé aux Admins.');
+    const e = exiger(equipe);
+    const c = e.trouver(id);
+    if (!c) throw new Error('Scène introuvable.');
+    e.enregistrer({ ...c, publie: !!publie });
+    if (!etat.enLigne) return { mediasPublies: 0 };
+    const r = await synchroniserScenes();
+    if (r.mediasPublies) await synchroniser();
+    return { mediasPublies: r.mediasPublies };
+  }));
   gerer('playlists', () => playlists?.lire() ?? []);
   gerer('enregistrerPlaylist', (p: Playlist) => {
     const f = exiger(playlists);
@@ -458,10 +556,13 @@ async function demarrer(): Promise<void> {
     etat: (e: EtatPlaylist | null) => envoyerConsole('console:playlist', e),
   });
   brancherProtocole(() => cache);
+  maj = new MisesAJour(() => coffre.lire().serveur || SERVEUR_DEFAUT, (e) => publierEtat({ miseAJour: e }));
   brancherIpc();
   // Pas de mise en veille de l'écran pendant une animation.
   powerSaveBlocker.start('prevent-display-sleep');
   creerConsole();
+  void maj.verifier(true);
+  setInterval(() => void maj?.verifier(false), INTERVALLE_MAJ_MS);
 
   if (!coffre.disponible) return publierEtat({ phase: 'enrolement', message: 'Le chiffrement du système est indisponible sur ce PC : l’app ne peut pas conserver ses identifiants en sécurité.' });
   if (!session.donnees.poste) {
@@ -487,7 +588,10 @@ app.on('will-quit', (e) => {
   if (fermeture || !coffre) return;
   e.preventDefault();
   fermeture = true;
-  void coffre.vider().finally(() => app.exit(0));
+  void coffre.vider().finally(() => {
+    // Une nouvelle version attend : elle s'installe maintenant, en silence (l'app ne redémarre pas).
+    if (!maj?.installerALaFermeture()) app.exit(0);
+  });
 });
 app.whenReady().then(demarrer).catch((e) => {
   console.error(e);

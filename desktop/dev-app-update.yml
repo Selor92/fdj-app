@@ -1,0 +1,4 @@
+# Pour tester les mises à jour hors installateur (FDJ_MAJ_DEV=1) avec une API locale.
+provider: generic
+url: http://localhost:3000/mises-a-jour
+updaterCacheDirName: fdj-desktop-updater
