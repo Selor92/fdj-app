@@ -1,0 +1,28 @@
+{
+	email {$EMAIL_ACME}
+}
+
+(securite) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+}
+
+{$DOMAINE_PRINCIPAL} {
+	import securite
+	# Tant que l'API n'existe pas, on répond simplement "ok".
+	respond /sante "ok" 200
+	# reverse_proxy api:3000   <- à activer à l'étape 2
+	respond 404
+}
+
+{$DOMAINE_S3} {
+	import securite
+	request_body {
+		max_size 4GB
+	}
+	reverse_proxy garage:3900
+}

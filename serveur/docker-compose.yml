@@ -1,0 +1,79 @@
+# Socle serveur FDJ : Caddy (HTTPS) + MariaDB + Garage (stockage S3 des médias)
+# Seuls les ports 80/443 de Caddy sont exposés. Base et stockage restent sur le réseau interne.
+name: fdj
+
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAINE_PRINCIPAL: ${DOMAINE_PRINCIPAL}
+      DOMAINE_S3: ${DOMAINE_S3}
+      EMAIL_ACME: ${EMAIL_ACME}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [front]
+
+  mariadb:
+    image: mariadb:11.8
+    restart: unless-stopped
+    environment:
+      MARIADB_ROOT_PASSWORD_FILE: /run/secrets/mariadb_root
+      MARIADB_DATABASE: fdj
+      MARIADB_USER: fdj_api
+      MARIADB_PASSWORD_FILE: /run/secrets/mariadb_api
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --skip-name-resolve
+    secrets: [mariadb_root, mariadb_api]
+    volumes:
+      - mariadb_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+    networks: [back]
+
+  garage:
+    image: dxflrs/garage:v2.6.0
+    restart: unless-stopped
+    volumes:
+      - ./garage/garage.toml:/etc/garage.toml:ro
+      - garage_meta:/var/lib/garage/meta
+      - garage_data:/var/lib/garage/data
+    networks: [front, back]
+
+  # L'API Node.js/TypeScript sera ajoutée à l'étape 2.
+  # api:
+  #   build: ../api
+  #   restart: unless-stopped
+  #   env_file: .env
+  #   depends_on:
+  #     mariadb: { condition: service_healthy }
+  #   networks: [front, back]
+
+secrets:
+  mariadb_root:
+    file: ./secrets/mariadb_root.txt
+  mariadb_api:
+    file: ./secrets/mariadb_api.txt
+
+volumes:
+  caddy_data:
+  caddy_config:
+  mariadb_data:
+  garage_meta:
+  garage_data:
+
+networks:
+  front:
+  back:
+    internal: true
