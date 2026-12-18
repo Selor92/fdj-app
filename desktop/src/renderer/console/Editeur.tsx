@@ -53,7 +53,8 @@ export function Editeur({ d, id, fermer }: { d: Donnees; id: string; fermer: () 
     aEnregistrer.current = null;
     const m = mesuresRef.current;
     const couches = x.couches.map((k) => (k.genre === 'texte' && m[k.id] ? { ...k, h: Math.round(m[k.id]!) } : k));
-    await fdj().enregistrerComposition({ ...x, couches });
+    const r = await fdj().enregistrerComposition({ ...x, couches });
+    if (!r.ok) d.signaler(r.message);
     setEtatSauvegarde('ok');
     await d.recharger();
   }, [d]);
@@ -214,6 +215,13 @@ export function Editeur({ d, id, fermer }: { d: Donnees; id: string; fermer: () 
     if (!r.ok) d.signaler(r.message);
   };
   const retour = async () => { await enregistrer(); fermer(); };
+  const publier = async (publie: boolean) => {
+    await enregistrer();
+    setC((x) => (x ? { ...x, publie } : x));
+    const r = await fdj().publierComposition(c.id, publie);
+    if (!r.ok) return d.signaler(r.message);
+    if (r.valeur.mediasPublies) d.signaler(`${r.valeur.mediasPublies} média(s) utilisé(s) par la scène ont aussi été publiés.`);
+  };
   const nomCouche = (k: Couche) => (k.genre === 'texte'
     ? (k.contenu.split('\n')[0]?.trim() || 'Texte vide')
     : (d.medias.find((m) => m.id === k.mediaId)?.titre ?? k.nom));
@@ -233,6 +241,12 @@ export function Editeur({ d, id, fermer }: { d: Donnees; id: string; fermer: () 
         <button type="button" className="secondaire petit" disabled={!passe.length} onClick={annuler} title="Ctrl+Z">↶ Annuler</button>
         <button type="button" className="secondaire petit" disabled={!futur.length} onClick={retablir} title="Ctrl+Y">↷ Rétablir</button>
         <span className="doux petit-texte sauvegarde">{etatSauvegarde === 'ok' ? 'Enregistré' : 'Enregistrement…'}</span>
+        {d.admin && (
+          <button type="button" className={c.publie ? 'secondaire' : 'vert'} title={c.publie ? 'Retirer cette scène des postes' : 'Envoyer cette scène sur tous les postes'}
+            onClick={() => void publier(!c.publie)}>
+            {c.publie ? 'Publiée ✓ · Dépublier' : 'Publier pour tous'}
+          </button>
+        )}
         <button type="button" className="antenne-btn" onClick={() => void diffuser()}>À l’antenne</button>
       </div>
 

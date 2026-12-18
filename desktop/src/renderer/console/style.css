@@ -230,3 +230,9 @@ button[aria-pressed="true"].secondaire { background: #22355a; color: #fff; borde
 .fenetre-choix h1 { margin: 0; }
 ul.grille.choix { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
 .vignette.damier { object-fit: contain; background: #000 repeating-conic-gradient(#333 0 25%, #222 0 50%) 0 0 / 16px 16px; }
+.badge-tuile { position: absolute; left: 5px; top: 5px; font-size: .68rem; font-weight: 700; padding: .08rem .4rem; border-radius: 999px; background: rgba(15,23,36,.85); color: var(--doux); pointer-events: none; }
+.badge-tuile.publie { background: #15301f; color: var(--ok); }
+.badge-tuile.equipe { background: #172d4d; color: #8fbaff; }
+.actions-tuile button.vert { background: #238636; border-color: #238636; }
+.bandeau.maj { display: flex; align-items: center; gap: 1rem; background: #15301f; color: #a6e3b4; }
+progress.progression { width: 100%; height: 12px; accent-color: var(--accent); }

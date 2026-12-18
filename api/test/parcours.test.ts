@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import mariadb from 'mariadb';
 
@@ -208,6 +208,79 @@ d('parcours API', () => {
     expect(objets.size).toBe(1);
   });
 
+  it('scènes partagées : l’Admin prépare et publie, le User reçoit, les médias utilisés sont publiés', async () => {
+    const req = (method: 'PUT' | 'DELETE', url: string, jeton: string, payload?: unknown) =>
+      app.inject({ method, url, payload: payload as object, headers: { authorization: `Bearer ${jeton}` }, ...ip });
+    const prive = await app.inject({
+      method: 'POST', url: '/medias?titre=Logo&nom=logo.png', payload: randomBytes(300),
+      headers: { authorization: `Bearer ${etat.admin.jeton}`, 'content-type': 'image/png' }, ...ip,
+    });
+    const mediaId = prive.json().id as string;
+    const id = randomUUID();
+    const scene = {
+      titre: 'Grand jeu', catalogue: 2, place: 4, fond: { couleur: '#00205b', mediaId: null },
+      couches: [
+        { id: 'k1', genre: 'media', nom: 'Logo', mediaId, son: false, x: 10, y: 10, l: 400, h: 300, opacite: 1, visible: true, verrou: false },
+        { id: 'k2', genre: 'texte', nom: 'Titre', contenu: 'GRAND JEU', x: 100, y: 600, l: 1400, h: 130, opacite: 1, visible: true, verrou: false,
+          style: { police: 'Arial', taille: 110, couleur: '#ffffff', alignement: 'center', gras: true, italique: false, ombre: true, contour: false, couleurContour: '#000000' } },
+      ],
+    };
+    expect((await req('PUT', `/compositions/${id}`, etat.user.jeton, scene)).statusCode).toBe(403);
+    expect((await req('PUT', `/compositions/${id}`, etat.admin.jeton, { ...scene, catalogue: 9 })).statusCode).toBe(400);
+    const cree = await req('PUT', `/compositions/${id}`, etat.admin.jeton, scene);
+    expect(cree.statusCode).toBe(200);
+    expect(cree.json()).toMatchObject({ id, titre: 'Grand jeu', publie: false, mediasPublies: 0 });
+    // Privée : seuls les Admins la voient.
+    expect((await get('/compositions', etat.user.jeton)).corps).toEqual([]);
+    expect((await get('/compositions', etat.admin.jeton)).corps).toHaveLength(1);
+    const pub = await req('PUT', `/compositions/${id}`, etat.admin.jeton, { ...scene, publie: true });
+    expect(pub.json()).toMatchObject({ publie: true, mediasPublies: 1 });
+    const vue = (await get('/compositions', etat.user.jeton)).corps;
+    expect(vue).toHaveLength(1);
+    expect(vue[0].couches[1].contenu).toBe('GRAND JEU');
+    expect((await get('/medias', etat.user.jeton)).corps.map((m: { id: string }) => m.id)).toContain(mediaId);
+    // Une modification garde la publication.
+    expect((await req('PUT', `/compositions/${id}`, etat.admin.jeton, { ...scene, titre: 'Grand jeu 2' })).json().publie).toBe(true);
+    expect((await req('DELETE', `/compositions/${id}`, etat.admin.jeton)).statusCode).toBe(200);
+    expect((await get('/compositions', etat.user.jeton)).corps).toEqual([]);
+  });
+
+  it('mises à jour de l’app : le Super Admin dépose et publie, le flux public sert la version', async () => {
+    const exe = Buffer.concat([Buffer.from('MZ'), randomBytes(20000)]);
+    const depot = (jeton: string, version: string, corps: Buffer = exe) => app.inject({
+      method: 'POST', url: `/versions?version=${version}&notes=${encodeURIComponent('Scènes partagées')}`, payload: corps,
+      headers: { authorization: `Bearer ${jeton}`, 'content-type': 'application/octet-stream' }, ...ip,
+    });
+    expect((await get('/mises-a-jour/latest.yml')).statut).toBe(404);
+    expect((await depot(etat.admin.jeton, '0.4.0')).statusCode).toBe(403);
+    expect((await depot(etat.sa.jeton, 'quatre')).statusCode).toBe(400);
+    expect((await depot(etat.sa.jeton, '0.4.0', Buffer.from('PK pas un exe'))).statusCode).toBe(400);
+    const r = await depot(etat.sa.jeton, '0.4.0');
+    expect(r.statusCode).toBe(201);
+    const v = r.json();
+    expect(v).toMatchObject({ version: '0.4.0', nomFichier: 'FDJ-Events-0.4.0-installation.exe', taille: exe.length, publiee: false });
+    expect((await depot(etat.sa.jeton, '0.4.0')).statusCode).toBe(409);
+    expect((await get('/mises-a-jour/latest.yml')).statut).toBe(404);
+    const pub = await app.inject({ method: 'PATCH', url: `/versions/${v.id}`, payload: { publiee: true }, headers: { authorization: `Bearer ${etat.sa.jeton}` }, ...ip });
+    expect(pub.json().publiee).toBe(true);
+    const yml = await get('/mises-a-jour/latest.yml');
+    expect(yml.statut).toBe(200);
+    const sha = createHash('sha512').update(exe).digest('base64');
+    expect(yml.corps).toContain('version: 0.4.0');
+    expect(yml.corps).toContain(`sha512: ${sha}`);
+    expect(yml.corps).toContain('path: FDJ-Events-0.4.0-installation.exe');
+    const f = await app.inject({ method: 'GET', url: '/mises-a-jour/FDJ-Events-0.4.0-installation.exe', ...ip });
+    expect(f.statusCode).toBe(200);
+    expect(Buffer.compare(f.rawPayload, exe)).toBe(0);
+    expect((await get('/mises-a-jour/autre.exe')).statut).toBe(404);
+    // Une seule version publiée à la fois.
+    const v2 = (await depot(etat.sa.jeton, '0.4.1')).json();
+    await app.inject({ method: 'PATCH', url: `/versions/${v2.id}`, payload: { publiee: true }, headers: { authorization: `Bearer ${etat.sa.jeton}` }, ...ip });
+    const liste = (await get('/versions', etat.sa.jeton)).corps as { version: string; publiee: boolean }[];
+    expect(liste.filter((x) => x.publiee).map((x) => x.version)).toEqual(['0.4.1']);
+    expect((await get('/mises-a-jour/latest.yml')).corps).toContain('version: 0.4.1');
+  });
+
   it('rotation des jetons de rafraîchissement et détection de réutilisation', async () => {
     // Après le changement de mot de passe, la session courante reste valide.
     const sansPoste = await post('/auth/rafraichir', { jetonRafraichissement: etat.user.rafraichissement });
@@ -256,7 +329,7 @@ d('parcours API', () => {
     const j = await get('/audit?limite=500', etat.sa.jeton);
     expect(j.statut).toBe(200);
     const actions = new Set(j.corps.map((l: { action: string }) => l.action));
-    for (const a of ['compte.creation', 'connexion.mot_de_passe', 'session.ouverte', 'poste.enrolement', 'poste.revocation', 'jeton.rafraichissement', 'compte.modification', 'media.ajout', 'media.modification', 'media.suppression'])
+    for (const a of ['compte.creation', 'connexion.mot_de_passe', 'session.ouverte', 'poste.enrolement', 'poste.revocation', 'jeton.rafraichissement', 'compte.modification', 'media.ajout', 'media.modification', 'media.suppression', 'composition.creation', 'composition.publication', 'composition.suppression', 'version.ajout', 'version.publication'])
       expect(actions).toContain(a);
     expect((await get('/audit/verification', etat.sa.jeton)).corps.intact).toBe(true);
     // Une modification a posteriori est détectée.

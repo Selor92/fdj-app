@@ -102,6 +102,12 @@ export interface Composition {
   fond: { couleur: string; mediaId: string | null };
   couches: Couche[];
   modifieLe: string;
+  /** Scène de l'équipe (sur le VPS, préparée par un Admin). Sinon : scène personnelle, sur ce poste. */
+  equipe?: boolean;
+  /** Scène de l'équipe envoyée à tous les postes. */
+  publie?: boolean;
+  /** Pas encore envoyée au VPS (hors ligne). */
+  enAttente?: boolean;
 }
 
 export const NB_CATALOGUES = 5;
@@ -200,6 +206,16 @@ export interface EtatSynchro {
   erreur: string | null;
 }
 
+export interface EtatMiseAJour {
+  phase: 'aucune' | 'verification' | 'telechargement' | 'prete' | 'erreur';
+  version: string | null;
+  notes: string | null;
+  /** Téléchargement, de 0 à 1. */
+  progression: number;
+  /** Au lancement : la console attend la fin de la mise à jour. */
+  bloquante: boolean;
+}
+
 export interface EtatApp {
   phase: 'demarrage' | 'enrolement' | 'connexion' | 'pret';
   serveur: string;
@@ -210,6 +226,7 @@ export interface EtatApp {
   doitChangerMotDePasse: boolean;
   message: string | null;
   synchro: EtatSynchro;
+  miseAJour: EtatMiseAJour;
 }
 
 export type ResultatConnexion =
@@ -230,6 +247,9 @@ export interface ApiConsole {
   changerMotDePasse(actuel: string, nouveau: string): Promise<Resultat<null>>;
   deconnexion(): Promise<void>;
   synchroniser(): Promise<void>;
+  /** Installe la mise à jour téléchargée : l'app se ferme et redémarre. */
+  installerMiseAJour(): Promise<void>;
+  continuerSansMiseAJour(): Promise<void>;
   catalogue(): Promise<MediaLocal[]>;
   /** Admins : choisir des fichiers sur le PC et les envoyer dans la médiathèque (privés). */
   ajouterMedias(): Promise<Resultat<{ ajoutes: number; erreurs: string[] }>>;
@@ -237,8 +257,10 @@ export interface ApiConsole {
   supprimerMedia(id: string): Promise<Resultat<null>>;
 
   compositions(): Promise<Composition[]>;
-  enregistrerComposition(c: Composition): Promise<void>;
-  supprimerComposition(id: string): Promise<void>;
+  enregistrerComposition(c: Composition): Promise<Resultat<null>>;
+  supprimerComposition(id: string): Promise<Resultat<null>>;
+  /** Admins : envoyer (ou retirer) une scène de l'équipe sur tous les postes. */
+  publierComposition(id: string, publie: boolean): Promise<Resultat<{ mediasPublies: number }>>;
   playlists(): Promise<Playlist[]>;
   enregistrerPlaylist(p: Playlist): Promise<void>;
   supprimerPlaylist(id: string): Promise<void>;

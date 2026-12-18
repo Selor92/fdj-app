@@ -77,6 +77,7 @@ export function Principal({ etat }: { etat: EtatApp }) {
         </div>
       </header>
       {etat.message && <div className="bandeau info">{etat.message}</div>}
+      <BandeauMiseAJour etat={etat} />
       {s.erreur && !s.enCours && <div className="bandeau alerte">Synchronisation incomplète : {s.erreur}</div>}
       {alerte && <div className="bandeau erreur" role="alert">{alerte}</div>}
       <div className="corps">
@@ -91,6 +92,25 @@ export function Principal({ etat }: { etat: EtatApp }) {
         </main>
         <Antenne poste={etat.poste?.nom ?? ''} />
       </div>
+    </div>
+  );
+}
+
+function BandeauMiseAJour({ etat }: { etat: EtatApp }) {
+  const m = etat.miseAJour;
+  if (m.phase === 'telechargement' && !m.bloquante) {
+    return <div className="bandeau info">Nouvelle version {m.version} en téléchargement ({Math.round(m.progression * 100)} %). Tu peux continuer à travailler.</div>;
+  }
+  if (m.phase !== 'prete') return null;
+  const installer = () => {
+    if (confirm(`Installer la version ${m.version} maintenant ?\n\nL’app va se fermer puis redémarrer toute seule (environ 30 secondes). La sortie TV s’éteint pendant ce temps.`)) {
+      void fdj().installerMiseAJour();
+    }
+  };
+  return (
+    <div className="bandeau maj">
+      <span>Nouvelle version <strong>{m.version}</strong> prête{m.notes ? ` : ${m.notes}` : ''}. Elle s’installera à la fermeture de l’app.</span>
+      <button type="button" className="petit vert" onClick={installer}>Mettre à jour maintenant</button>
     </div>
   );
 }
