@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Étape 3 : générer les secrets (à lancer dans le dossier SERVEUR, sans sudo).
+# Étape 3 : générer les secrets (à lancer dans le dossier serveur, sans sudo).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 umask 077

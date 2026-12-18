@@ -11,12 +11,12 @@ Durée estimée : 45 minutes. Chaque étape se vérifie avant de passer à la su
 3. Vérifier depuis ton PC : `nslookup fdjevents.tonylejuez.com` et `nslookup medias.fdjevents.tonylejuez.com` doivent renvoyer l'IP du VPS.
 
 ## 1. Sécuriser le serveur
-Depuis ton PC, copier le dossier `SERVEUR` sur le VPS :
+Se connecter au VPS et récupérer le dépôt dans `/opt/fdj` :
 ```
-scp -r SERVEUR ubuntu@200.234.81.99:/tmp/
 ssh ubuntu@200.234.81.99
-sudo mkdir -p /opt/fdj && sudo mv /tmp/SERVEUR /opt/fdj/
-sudo bash /opt/fdj/SERVEUR/scripts/01-securiser-vps.sh fdj
+sudo apt-get update && sudo apt-get install -y git
+sudo git clone https://github.com/Selor92/fdj-app.git /opt/fdj
+sudo bash /opt/fdj/serveur/scripts/01-securiser-vps.sh fdj
 ```
 Le script crée l'utilisateur `fdj` (sudo, même clé SSH), interdit root et les mots de passe en SSH, active le pare-feu UFW, fail2ban et les mises à jour de sécurité automatiques.
 
@@ -24,7 +24,7 @@ Le script crée l'utilisateur `fdj` (sudo, même clé SSH), interdit root et les
 
 ## 2. Installer Docker
 ```
-sudo bash /opt/fdj/SERVEUR/scripts/02-installer-docker.sh fdj
+sudo bash /opt/fdj/serveur/scripts/02-installer-docker.sh fdj
 sudo chown -R fdj:fdj /opt/fdj
 exit   # puis se reconnecter en fdj
 ```
@@ -34,7 +34,7 @@ Note : Docker contourne UFW pour les ports publiés. C'est pour ça que seul Cad
 
 ## 3. Secrets et configuration
 ```
-cd /opt/fdj/SERVEUR
+cd /opt/fdj/serveur
 bash scripts/03-preparer-secrets.sh
 nano .env          # domaines déjà remplis, renseigner EMAIL_ACME
 ```
@@ -65,8 +65,8 @@ Les sauvegardes partent **hors du VPS** (ex. Infomaniak Swiss Backup en S3, ou t
 sudo apt-get install -y restic
 sudo nano /etc/fdj-sauvegarde.env && sudo chmod 600 /etc/fdj-sauvegarde.env   # voir l'en-tête de scripts/sauvegarde.sh
 sudo bash -c 'set -a; . /etc/fdj-sauvegarde.env; restic init'
-sudo /opt/fdj/SERVEUR/scripts/sauvegarde.sh       # premier essai manuel
-echo '15 3 * * * root /opt/fdj/SERVEUR/scripts/sauvegarde.sh >> /var/log/fdj-sauvegarde.log 2>&1' | sudo tee /etc/cron.d/fdj-sauvegarde
+sudo /opt/fdj/serveur/scripts/sauvegarde.sh       # premier essai manuel
+echo '15 3 * * * root /opt/fdj/serveur/scripts/sauvegarde.sh >> /var/log/fdj-sauvegarde.log 2>&1' | sudo tee /etc/cron.d/fdj-sauvegarde
 ```
 **La phrase RESTIC_PASSWORD doit aussi être conservée hors du serveur** : sans elle, les sauvegardes sont illisibles.
 Tester une restauration une fois : `restic snapshots` puis `restic restore latest --target /tmp/test-restore`.

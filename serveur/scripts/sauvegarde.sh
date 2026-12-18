@@ -4,10 +4,10 @@
 #   RESTIC_REPOSITORY=s3:https://<endpoint>/<bucket>/fdj
 #   RESTIC_PASSWORD=<phrase longue, à garder AUSSI hors du serveur>
 #   AWS_ACCESS_KEY_ID=...  AWS_SECRET_ACCESS_KEY=...
-# Lancement quotidien via cron :  15 3 * * *  root /opt/fdj/SERVEUR/scripts/sauvegarde.sh
+# Lancement quotidien via cron :  15 3 * * *  root /opt/fdj/serveur/scripts/sauvegarde.sh
 set -euo pipefail
 set -a; . /etc/fdj-sauvegarde.env; set +a
-DIR=/opt/fdj/SERVEUR
+DIR=/opt/fdj/serveur
 DUMP=/var/backups/fdj
 mkdir -p "$DUMP"; chmod 700 "$DUMP"
 
