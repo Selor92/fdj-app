@@ -5,7 +5,7 @@
 #   RESTIC_PASSWORD=<phrase longue, propre à ce dépôt, conservée AUSSI hors du serveur>
 # Un NAS injoignable n'empêche pas l'envoi vers les autres ; le script sort en erreur
 # si au moins une destination a échoué (visible dans /var/log/fdj-sauvegarde.log).
-# Lancement quotidien via cron :  15 3 * * *  root /opt/fdj/serveur/scripts/sauvegarde.sh
+# Lancement quotidien via cron :  15 3 * * *  root bash /opt/fdj/serveur/scripts/sauvegarde.sh
 set -uo pipefail
 
 DIR=/opt/fdj/serveur

@@ -90,6 +90,10 @@ netbird status
 2. Panneau de configuration > Utilisateur > Avancé : activer le **service d'accueil utilisateur** (dossier `homes`).
 3. Créer un dossier partagé `fdj-backup`, puis un utilisateur `fdj-backup` avec lecture/écriture sur ce dossier uniquement, et le droit à l'application SFTP.
 4. Déposer la clé publique dans `homes/fdj-backup/.ssh/authorized_keys`. Synology refuse la clé si les droits sont trop ouverts : `homes/fdj-backup` en 755 au plus, `.ssh` en 700, `authorized_keys` en 600.
+
+   Pièges rencontrés sur le NAS d'Anthony (à refaire pour le NAS du client) :
+   - Créer `.ssh` et `authorized_keys` **en étant connecté en SFTP avec `fdj-backup`** (mot de passe, temporairement), pour qu'ils appartiennent bien à ce compte. Créés via File Station par un admin, ils ont le mauvais propriétaire et la clé est ignorée.
+   - DSM met des droits trop larges sur le dossier d'accueil. Les corriger avec une tâche planifiée ponctuelle lancée en **root** (Panneau de configuration > Planificateur de tâches > Script défini par l'utilisateur) : `chmod 755 /volume1/homes/fdj-backup && chmod 700 /volume1/homes/fdj-backup/.ssh && chmod 600 /volume1/homes/fdj-backup/.ssh/authorized_keys`.
 5. NAS d'Anthony : rien à ouvrir sur la box, l'accès passe par NetBird (le pare-feu DSM autorise déjà `100.125.0.0/16`). Pour un NAS hors NetBird : rediriger le port SFTP sur la box (port externe non standard) et utiliser un DDNS (`xxx.synology.me`).
 
 ### 6c. Sur le VPS : déclarer les deux NAS
@@ -100,7 +104,7 @@ sudo nano /root/.ssh/config          # nas-anthony est déjà rempli ; nas-clien
 sudo ssh -o StrictHostKeyChecking=accept-new nas-anthony exit
 # sudo ssh -o StrictHostKeyChecking=accept-new nas-client exit   # quand le NAS du client sera prêt
 ```
-Un message « This service allows sftp connections only » signifie que tout va bien.
+Le compte `fdj-backup` est limité au SFTP : `ssh nas-anthony exit` échoue normalement. Tester plutôt avec `echo ls | sudo sftp -b - nas-anthony`, qui doit lister les dossiers partagés.
 
 ### 6d. Créer les dépôts restic
 ```
@@ -118,8 +122,8 @@ Si le dossier partagé ne s'appelle pas `fdj-backup`, corriger le chemin dans ch
 
 ### 6e. Premier essai et planification
 ```
-sudo /opt/fdj/serveur/scripts/sauvegarde.sh
-echo '15 3 * * * root /opt/fdj/serveur/scripts/sauvegarde.sh >> /var/log/fdj-sauvegarde.log 2>&1' | sudo tee /etc/cron.d/fdj-sauvegarde
+sudo bash /opt/fdj/serveur/scripts/sauvegarde.sh
+echo '15 3 * * * root bash /opt/fdj/serveur/scripts/sauvegarde.sh >> /var/log/fdj-sauvegarde.log 2>&1' | sudo tee /etc/cron.d/fdj-sauvegarde
 ```
 Tester une restauration une fois par NAS :
 `sudo bash -c 'set -a; . /etc/fdj-sauvegarde/nas-anthony.env; restic snapshots; restic restore latest --target /mnt/data/test-restore'`
