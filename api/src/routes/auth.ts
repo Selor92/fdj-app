@@ -1,6 +1,7 @@
 // Connexion en deux temps : mot de passe, puis MFA obligatoire (TOTP ou passkey).
 // À la première connexion, l'étape MFA sert à enrôler un premier facteur.
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import QRCode from 'qrcode';
 import { z } from 'zod';
 import {
   generateAuthenticationOptions, generateRegistrationOptions,
@@ -208,7 +209,10 @@ export async function routesAuth(app: FastifyInstance): Promise<void> {
       [a.compteId, chiffrer(ctx.config.cleChiffrement, secret)],
     );
     const [c] = await ctx.pool.query('SELECT email FROM comptes WHERE id = ?', [a.compteId]);
-    return { secret, uri: uriOtpauth(secret, c.email, ctx.config.nomService) };
+    const uri = uriOtpauth(secret, c.email, ctx.config.nomService);
+    // QR code en SVG (image data:) pour le scanner avec l'application d'authentification.
+    const svg = await QRCode.toString(uri, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
+    return { secret, uri, qr: `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}` };
   });
 
   app.post('/mfa/totp/activer', { config: LIMITE_AUTH }, async (req) => {

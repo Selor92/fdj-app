@@ -12,6 +12,7 @@ ENV NODE_ENV=production
 WORKDIR /app
 COPY package.json ./
 COPY migrations ./migrations
+COPY portail ./portail
 COPY --from=construction /app/node_modules ./node_modules
 COPY --from=construction /app/dist ./dist
 # Utilisateur non root ; docker-compose le remplace par l'UID de fdj pour lire les secrets.

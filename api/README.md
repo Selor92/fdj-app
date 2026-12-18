@@ -11,6 +11,9 @@ Node.js 24 + TypeScript (Fastify), base MariaDB, stockage S3 Garage. Servie derr
 - **Journal d'audit chaîné** (chaque entrée contient l'empreinte de la précédente) : toute modification après coup est détectable.
 - Protection contre la force brute : 10 échecs → compte bloqué 15 min, limite de débit par IP.
 
+## Portail web
+`https://fdjevents.tonylejuez.com/` : connexion (QR code de double authentification, passkeys), gestion des comptes, des postes et lecture du journal. Fichiers statiques dans `portail/` (sans dépendance externe, CSP stricte).
+
 ## Routes
 | Méthode | Route | Qui |
 |---|---|---|

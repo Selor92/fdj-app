@@ -148,9 +148,12 @@ Créer le premier Super Admin (le mot de passe temporaire s'affiche une seule fo
 ```
 docker compose exec api node dist/cli.js creer-super-admin ton-email@exemple.fr "Ton Nom"
 ```
+Ouvre ensuite **https://fdjevents.tonylejuez.com** dans ton navigateur : connecte-toi avec ce mot de passe temporaire, scanne le QR code avec ton application d'authentification, puis choisis ton mot de passe. Le portail permet ensuite de créer les comptes, les postes desktop et de consulter le journal.
+
+Conseil : ajoute une passkey dans « Mon compte » en plus de l'application, pour ne pas être bloqué si tu perds ton téléphone. En dernier recours : `docker compose exec api node dist/cli.js reinitialiser-mfa ton-email@exemple.fr`.
 
 Mise à jour de l'API par la suite : `git -C /opt/fdj pull` puis `docker compose up -d --build` dans `/opt/fdj/serveur`.
 
 ## Ce qui vient ensuite
-- Portail web (connexion, QR code de double authentification, gestion des comptes et des postes).
+- App desktop (Electron) : enrôlement du poste avec le code donné par le portail, connexion des Users.
 - Plus tard : supervision (alertes disque, certificats, sauvegardes).
