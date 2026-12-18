@@ -1,4 +1,4 @@
-# Socle serveur FDJ : Caddy (HTTPS) + MariaDB + Garage (stockage S3 des médias)
+# Socle serveur FDJ : Caddy (HTTPS) + API + MariaDB + Garage (stockage S3 des médias)
 # Seuls les ports 80/443 de Caddy sont exposés. Base et stockage restent sur le réseau interne.
 name: fdj
 
@@ -51,20 +51,39 @@ services:
       - garage_data:/var/lib/garage/data
     networks: [front, back]
 
-  # L'API Node.js/TypeScript sera ajoutée à l'étape 2.
-  # api:
-  #   build: ../api
-  #   restart: unless-stopped
-  #   env_file: .env
-  #   depends_on:
-  #     mariadb: { condition: service_healthy }
-  #   networks: [front, back]
+  api:
+    build: ../api
+    image: fdj-api:local
+    restart: unless-stopped
+    # Tourne avec l'UID de l'utilisateur fdj, propriétaire des fichiers de secrets/.
+    user: "${FDJ_UID:-1000}:${FDJ_GID:-1000}"
+    environment:
+      DOMAINE_PRINCIPAL: ${DOMAINE_PRINCIPAL}
+      DB_HOTE: mariadb
+      DB_MOT_DE_PASSE_FICHIER: /run/secrets/mariadb_api
+      JWT_SECRET_FICHIER: /run/secrets/api_jwt
+      CLE_CHIFFREMENT_FICHIER: /run/secrets/api_chiffrement
+      S3_ENDPOINT: http://garage:3900
+      S3_BUCKET: fdj-medias
+      S3_CLE_ID: ${S3_CLE_ID:-}
+      S3_SECRET_FICHIER: /run/secrets/s3_secret
+    secrets: [mariadb_api, api_jwt, api_chiffrement, s3_secret]
+    depends_on:
+      mariadb: { condition: service_healthy }
+      garage: { condition: service_started }
+    networks: [front, back]
 
 secrets:
   mariadb_root:
     file: ./secrets/mariadb_root.txt
   mariadb_api:
     file: ./secrets/mariadb_api.txt
+  api_jwt:
+    file: ./secrets/api_jwt.txt
+  api_chiffrement:
+    file: ./secrets/api_chiffrement.txt
+  s3_secret:
+    file: ./secrets/s3_secret.txt
 
 volumes:
   caddy_data:
