@@ -11,8 +11,10 @@ Node.js 24 + TypeScript (Fastify), base MariaDB, stockage S3 Garage. Servie derr
 - **Journal d'audit chaîné** (chaque entrée contient l'empreinte de la précédente) : toute modification après coup est détectable.
 - Protection contre la force brute : 10 échecs → compte bloqué 15 min, limite de débit par IP.
 
+- **Médiathèque** : les Admins ajoutent images, vidéos et sons (4 Go max, stockés dans Garage), puis les publient. Les postes téléchargent les médias publiés ; un User ne voit que ceux-là.
+
 ## Portail web
-`https://fdjevents.tonylejuez.com/` : connexion (QR code de double authentification, passkeys), gestion des comptes, des postes et lecture du journal. Fichiers statiques dans `portail/` (sans dépendance externe, CSP stricte).
+`https://fdjevents.tonylejuez.com/` : connexion (QR code de double authentification, passkeys), gestion des comptes, de la médiathèque (envoi, aperçu, publication), des postes et lecture du journal. Fichiers statiques dans `portail/` (sans dépendance externe, CSP stricte).
 
 ## Routes
 | Méthode | Route | Qui |
@@ -30,6 +32,10 @@ Node.js 24 + TypeScript (Fastify), base MariaDB, stockage S3 Garage. Servie derr
 | POST | `/comptes/:id/reinitialiser-mot-de-passe`, `/reinitialiser-mfa`, `/debloquer`, `/revoquer-sessions` | Admin (Users), Super Admin (tous) |
 | GET/POST | `/postes` ; POST `/postes/:id/revoquer` | Admin, Super Admin |
 | POST | `/postes/enroler` `{code, plateforme?, versionApp?}` → `{posteId, secretPoste}` | app desktop |
+| GET | `/medias` (Admins : tout, ou `?publies=1` ; Users : publiés seulement) | connecté |
+| POST | `/medias?titre=…&nom=…` (fichier brut en corps, `Content-Type` du fichier) | Admin, Super Admin |
+| PATCH | `/medias/:id` `{titre?, publie?}` ; DELETE `/medias/:id` | Admin, Super Admin |
+| GET | `/medias/:id/fichier` | connecté (User : publiés seulement) |
 | GET | `/audit` | Admin, Super Admin |
 | GET | `/audit/verification` | Super Admin |
 

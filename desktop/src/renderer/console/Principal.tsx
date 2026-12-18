@@ -1,0 +1,184 @@
+// Console de l'animateur : bandeau d'état, onglets de contenus, panneau « Antenne ».
+import { useCallback, useEffect, useState } from 'react';
+import type { EtatApp, EtatLecture, EtatPlaylist, EtatSortie, MediaLocal, Playlist, Texte } from '../../shared/types';
+import { duree, fdj, heure } from './outils';
+import { Mediatheque } from './Mediatheque';
+import { Textes } from './Textes';
+import { Playlists } from './Playlists';
+
+const ROLES = { super_admin: 'Super Admin', admin: 'Admin', user: 'User' } as const;
+type Onglet = 'medias' | 'textes' | 'playlists';
+
+export interface Donnees {
+  medias: MediaLocal[];
+  textes: Texte[];
+  playlists: Playlist[];
+  recharger: () => Promise<void>;
+  signaler: (m: string) => void;
+}
+
+export function Principal({ etat }: { etat: EtatApp }) {
+  const [onglet, setOnglet] = useState<Onglet>('medias');
+  const [medias, setMedias] = useState<MediaLocal[]>([]);
+  const [textes, setTextes] = useState<Texte[]>([]);
+  const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const [alerte, setAlerte] = useState<string | null>(null);
+
+  const recharger = useCallback(async () => {
+    const [m, t, p] = await Promise.all([fdj().catalogue(), fdj().textes(), fdj().playlists()]);
+    setMedias(m);
+    setTextes(t.sort((a, b) => a.titre.localeCompare(b.titre, 'fr')));
+    setPlaylists(p.sort((a, b) => a.titre.localeCompare(b.titre, 'fr')));
+  }, []);
+  useEffect(() => {
+    void recharger();
+    return fdj().surCatalogue(() => void recharger());
+  }, [recharger]);
+  useEffect(() => {
+    if (!alerte) return;
+    const t = setTimeout(() => setAlerte(null), 5000);
+    return () => clearTimeout(t);
+  }, [alerte]);
+
+  const donnees: Donnees = { medias, textes, playlists, recharger, signaler: setAlerte };
+  const s = etat.synchro;
+
+  return (
+    <div className="appli">
+      <header className="barre">
+        <div className="marque">FDJ Events</div>
+        <nav className="onglets" aria-label="Contenus">
+          {([['medias', 'Médiathèque'], ['textes', 'Textes'], ['playlists', 'Playlists']] as const).map(([id, libelle]) => (
+            <button key={id} type="button" aria-current={onglet === id ? 'page' : undefined} onClick={() => setOnglet(id)}>{libelle}</button>
+          ))}
+        </nav>
+        <div className="etat-reseau">
+          <span className={`pastille ${etat.enLigne ? 'ok' : 'alerte'}`}>{etat.enLigne ? 'En ligne' : 'Hors ligne'}</span>
+          <span className="doux" title={s.erreur ?? undefined}>
+            {s.enCours ? `Synchronisation… ${s.total ? `${s.fait}/${s.total}` : ''}` : `Synchro : ${heure(s.derniere)}`}
+            {s.erreur && !s.enCours ? ' ⚠' : ''}
+          </span>
+          <button type="button" className="secondaire petit" disabled={s.enCours || !etat.enLigne} onClick={() => void fdj().synchroniser()}>Synchroniser</button>
+        </div>
+        <div className="qui">
+          <span>{etat.utilisateur?.nom}</span>
+          {etat.utilisateur && <span className={`pastille role-${etat.utilisateur.role}`}>{ROLES[etat.utilisateur.role]}</span>}
+          <button type="button" className="secondaire petit" onClick={() => void fdj().deconnexion()}>Se déconnecter</button>
+        </div>
+      </header>
+      {etat.message && <div className="bandeau info">{etat.message}</div>}
+      {s.erreur && !s.enCours && <div className="bandeau alerte">Synchronisation incomplète : {s.erreur}</div>}
+      {alerte && <div className="bandeau erreur" role="alert">{alerte}</div>}
+      <div className="corps">
+        <main className="contenu">
+          {onglet === 'medias' && <Mediatheque d={donnees} />}
+          {onglet === 'textes' && <Textes d={donnees} />}
+          {onglet === 'playlists' && <Playlists d={donnees} />}
+        </main>
+        <Antenne poste={etat.poste?.nom ?? ''} />
+      </div>
+    </div>
+  );
+}
+
+function Antenne({ poste }: { poste: string }) {
+  const [sortie, setSortie] = useState<EtatSortie | null>(null);
+  const [lecture, setLecture] = useState<EtatLecture | null>(null);
+  const [playlist, setPlaylist] = useState<EtatPlaylist | null>(null);
+  const [ecran, setEcran] = useState<string>('');
+
+  useEffect(() => {
+    void fdj().etatSortie().then(setSortie);
+    const a = fdj().surSortie(setSortie);
+    const b = fdj().surLecture(setLecture);
+    const c = fdj().surPlaylist(setPlaylist);
+    return () => { a(); b(); c(); };
+  }, []);
+  useEffect(() => {
+    if (!sortie) return;
+    if (sortie.ouverte) setEcran(sortie.ecranId === null ? 'fenetre' : String(sortie.ecranId));
+    else if (!ecran) setEcran(String(sortie.ecrans.find((e) => !e.principal)?.id ?? 'fenetre'));
+  }, [sortie, ecran]);
+
+  // Raccourcis clavier (hors champs de saisie) : Espace = lecture/pause, Échap = noir.
+  useEffect(() => {
+    const touche = (e: KeyboardEvent) => {
+      const cible = e.target as HTMLElement;
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(cible.tagName) || cible.isContentEditable) return;
+      if (e.key === 'Escape') { e.preventDefault(); void fdj().noir(); }
+      if (e.key === ' ' && lecture?.genre === 'video') { e.preventDefault(); void fdj().commande({ type: lecture.enLecture ? 'pause' : 'lecture' }); }
+      if (e.key === 'ArrowRight' && playlist) { e.preventDefault(); void fdj().playlistSuivant(); }
+      if (e.key === 'ArrowLeft' && playlist) { e.preventDefault(); void fdj().playlistPrecedent(); }
+    };
+    window.addEventListener('keydown', touche);
+    return () => window.removeEventListener('keydown', touche);
+  }, [lecture, playlist]);
+
+  const ouvrir = () => void fdj().ouvrirSortie(ecran === 'fenetre' || !ecran ? null : Number(ecran));
+  const video = lecture?.genre === 'video';
+
+  return (
+    <aside className="antenne" aria-label="Antenne">
+      <h2>Antenne</h2>
+      <div className="bloc">
+        <label htmlFor="ecran">Sortie</label>
+        <div className="ligne">
+          <select id="ecran" value={ecran} onChange={(e) => setEcran(e.target.value)}>
+            {sortie?.ecrans.map((e) => <option key={e.id} value={String(e.id)}>{e.libelle}</option>)}
+            <option value="fenetre">Fenêtre (aperçu sur cet écran)</option>
+          </select>
+        </div>
+        <div className="ligne">
+          {sortie?.ouverte
+            ? <><button type="button" className="secondaire petit" onClick={ouvrir}>Déplacer</button><button type="button" className="secondaire petit" onClick={() => void fdj().fermerSortie()}>Fermer la sortie</button></>
+            : <button type="button" className="petit" onClick={ouvrir}>Ouvrir la sortie</button>}
+        </div>
+        {sortie && sortie.ecrans.length < 2 && <p className="doux petit-texte">Un seul écran détecté : branche le 2e écran (TV, projecteur) pour diffuser en plein écran.</p>}
+      </div>
+
+      <div className="bloc sur-antenne">
+        <div className="doux petit-texte">À l’antenne</div>
+        <div className="titre-antenne">{sortie?.ouverte ? (lecture?.titre ?? 'Noir') : 'Sortie fermée'}</div>
+        {video && lecture && (
+          <>
+            <input type="range" aria-label="Position" min={0} max={lecture.duree || 0} step={0.1} value={lecture.temps}
+              onChange={(e) => void fdj().commande({ type: 'position', secondes: Number(e.target.value) })} />
+            <div className="ligne espace doux petit-texte"><span>{duree(lecture.temps)}</span><span>{duree(lecture.duree)}</span></div>
+            <button type="button" className="petit" onClick={() => void fdj().commande({ type: lecture.enLecture ? 'pause' : 'lecture' })}>
+              {lecture.enLecture ? 'Pause' : 'Lecture'}
+            </button>
+          </>
+        )}
+        <button type="button" className="danger grand" onClick={() => void fdj().noir()} title="Échap">Noir</button>
+      </div>
+
+      {playlist && (
+        <div className="bloc">
+          <div className="doux petit-texte">Playlist</div>
+          <div className="titre-antenne">{playlist.titre}</div>
+          <div className="doux">Élément {playlist.index + 1} / {playlist.total}</div>
+          <div className="ligne">
+            <button type="button" className="secondaire petit" onClick={() => void fdj().playlistPrecedent()} title="Flèche gauche">◀ Précédent</button>
+            <button type="button" className="secondaire petit" onClick={() => void fdj().playlistSuivant()} title="Flèche droite">Suivant ▶</button>
+          </div>
+          <button type="button" className="secondaire petit" onClick={() => void fdj().arreterPlaylist()}>Arrêter l’enchaînement</button>
+        </div>
+      )}
+
+      {lecture?.son && (
+        <div className="bloc">
+          <div className="doux petit-texte">Son</div>
+          <div className="titre-antenne">{lecture.son.titre}</div>
+          <button type="button" className="secondaire petit" onClick={() => void fdj().jouerSon(null)}>Couper le son</button>
+        </div>
+      )}
+
+      <div className="bloc">
+        <label htmlFor="volume">Volume {Math.round((sortie?.volume ?? 1) * 100)} %</label>
+        <input id="volume" type="range" min={0} max={1} step={0.05} value={sortie?.volume ?? 1}
+          onChange={(e) => void fdj().commande({ type: 'volume', valeur: Number(e.target.value) })} />
+      </div>
+      <p className="doux petit-texte pied">Poste « {poste} » · Échap = noir · Espace = lecture/pause</p>
+    </aside>
+  );
+}

@@ -10,6 +10,7 @@ import { routesComptes } from './routes/comptes.js';
 import { routesPostes } from './routes/postes.js';
 import { routesAudit } from './routes/audit.js';
 import { routesPortail } from './routes/portail.js';
+import { routesMedias } from './routes/medias.js';
 
 export async function construireApp(ctx: Contexte, options: { journal?: boolean; limiteRequetes?: boolean } = {}): Promise<FastifyInstance> {
   const app = Fastify({
@@ -46,6 +47,7 @@ export async function construireApp(ctx: Contexte, options: { journal?: boolean;
   await app.register(routesComptes);
   await app.register(routesPostes);
   await app.register(routesAudit);
+  await app.register(routesMedias);
   await app.register(routesPortail);
   return app;
 }

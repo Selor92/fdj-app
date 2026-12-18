@@ -11,10 +11,30 @@ import mariadb from 'mariadb';
 const actif = !!process.env.TEST_DB_PORT;
 const d = actif ? describe : describe.skip;
 
+import { Readable } from 'node:stream';
+import { createHash } from 'node:crypto';
 import type { Contexte } from '../src/contexte.js';
+import type { DepotObjets } from '../src/s3.js';
 import { base32Decoder, codeTotp, pasCourant } from '../src/securite/totp.js';
 
 let app: FastifyInstance;
+
+/** Stockage S3 simulé en mémoire. */
+const objets = new Map<string, Buffer>();
+const stockageMemoire: DepotObjets = {
+  etat: async () => 'non_configure',
+  envoyer: async (cle, flux) => {
+    const morceaux: Buffer[] = [];
+    for await (const m of flux) morceaux.push(m as Buffer);
+    objets.set(cle, Buffer.concat(morceaux));
+  },
+  lire: async (cle) => {
+    const b = objets.get(cle);
+    if (!b) throw new Error('absent');
+    return { flux: Readable.from([b]), taille: b.length };
+  },
+  supprimer: async (cle) => { objets.delete(cle); },
+};
 let ctx: Contexte;
 
 const MDP = 'Une-phrase-de-passe-solide-2026';
@@ -65,6 +85,7 @@ d('parcours API', () => {
     const { preparerContexte } = await import('../src/demarrage.js');
     const { construireApp } = await import('../src/app.js');
     ctx = await preparerContexte(() => undefined);
+    ctx.stockage = stockageMemoire;
     app = await construireApp(ctx, { journal: false, limiteRequetes: false });
   });
   afterAll(async () => {
@@ -154,6 +175,39 @@ d('parcours API', () => {
     expect((await get('/audit', u.jetonAcces)).statut).toBe(403);
   });
 
+  it('médiathèque : l’Admin ajoute et publie, le User ne voit et ne télécharge que le publié', async () => {
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), randomBytes(5000)]);
+    const envoi = (jeton: string, type = 'image/png', corps: Buffer = png) => app.inject({
+      method: 'POST', url: `/medias?titre=${encodeURIComponent('Fond Loto')}&nom=fond.png`, payload: corps,
+      headers: { authorization: `Bearer ${jeton}`, 'content-type': type }, ...ip,
+    });
+    expect((await envoi(etat.user.jeton)).statusCode).toBe(403);
+    expect((await envoi(etat.admin.jeton, 'application/zip')).statusCode).toBe(415);
+    const r = await envoi(etat.admin.jeton);
+    expect(r.statusCode).toBe(201);
+    const m = r.json();
+    expect(m).toMatchObject({ titre: 'Fond Loto', type: 'image', taille: png.length, publie: false });
+    expect(m.sha256).toBe(createHash('sha256').update(png).digest('hex'));
+    // Non publié : invisible et non téléchargeable pour le User.
+    expect((await get('/medias', etat.user.jeton)).corps).toEqual([]);
+    expect((await get(`/medias/${m.id}/fichier`, etat.user.jeton)).statut).toBe(404);
+    expect((await get('/medias', etat.admin.jeton)).corps).toHaveLength(1);
+    const pub = await app.inject({ method: 'PATCH', url: `/medias/${m.id}`, payload: { publie: true }, headers: { authorization: `Bearer ${etat.admin.jeton}` }, ...ip });
+    expect(pub.json().publie).toBe(true);
+    expect((await get('/medias', etat.user.jeton)).corps.map((x: { id: string }) => x.id)).toEqual([m.id]);
+    const f = await app.inject({ method: 'GET', url: `/medias/${m.id}/fichier`, headers: { authorization: `Bearer ${etat.user.jeton}` }, ...ip });
+    expect(f.statusCode).toBe(200);
+    expect(f.headers['content-type']).toBe('image/png');
+    expect(Buffer.compare(f.rawPayload, png)).toBe(0);
+    // Un second média, supprimé : l'objet S3 part avec lui.
+    const r2 = await envoi(etat.admin.jeton, 'video/mp4', randomBytes(100));
+    expect(r2.json().type).toBe('video');
+    expect(objets.size).toBe(2);
+    const del = await app.inject({ method: 'DELETE', url: `/medias/${r2.json().id}`, headers: { authorization: `Bearer ${etat.admin.jeton}` }, ...ip });
+    expect(del.statusCode).toBe(200);
+    expect(objets.size).toBe(1);
+  });
+
   it('rotation des jetons de rafraîchissement et détection de réutilisation', async () => {
     // Après le changement de mot de passe, la session courante reste valide.
     const sansPoste = await post('/auth/rafraichir', { jetonRafraichissement: etat.user.rafraichissement });
@@ -202,7 +256,7 @@ d('parcours API', () => {
     const j = await get('/audit?limite=500', etat.sa.jeton);
     expect(j.statut).toBe(200);
     const actions = new Set(j.corps.map((l: { action: string }) => l.action));
-    for (const a of ['compte.creation', 'connexion.mot_de_passe', 'session.ouverte', 'poste.enrolement', 'poste.revocation', 'jeton.rafraichissement', 'compte.modification'])
+    for (const a of ['compte.creation', 'connexion.mot_de_passe', 'session.ouverte', 'poste.enrolement', 'poste.revocation', 'jeton.rafraichissement', 'compte.modification', 'media.ajout', 'media.modification', 'media.suppression'])
       expect(actions).toContain(a);
     expect((await get('/audit/verification', etat.sa.jeton)).corps.intact).toBe(true);
     // Une modification a posteriori est détectée.

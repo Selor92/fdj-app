@@ -1,0 +1,405 @@
+// Processus principal de l'app des postes FDJ Events.
+import { app, BrowserWindow, ipcMain, Menu, net, powerSaveBlocker, type IpcMainInvokeEvent } from 'electron';
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdirSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import type {
+  CommandeSortie, EtatApp, EtatLecture, EtatPlaylist, Media, Playlist, Resultat, Scene, Source, Texte,
+} from '../shared/types.js';
+import { CacheMedias, FichierChiffre } from './cache.js';
+import { ClientApi, ErreurApi, ErreurReseau, normaliserServeur } from './client.js';
+import { Coffre } from './coffre.js';
+import { LecteurPlaylist } from './lecteur.js';
+import { brancherProtocole, declarerSchema, urlMedia } from './protocole.js';
+import { securiserFenetre } from './securite.js';
+import { estPosteRevoque, Session } from './session.js';
+import { GestionSortie } from './sortie.js';
+
+const DOSSIER_RENDU = join(__dirname, 'renderer');
+const INTERVALLE_SYNCHRO_MS = 5 * 60 * 1000;
+const INTERVALLE_RECONNEXION_MS = 60 * 1000;
+
+// Dossier de données séparé (tests, ou plusieurs profils sur un même PC).
+if (process.env.FDJ_DOSSIER_DONNEES) app.setPath('userData', process.env.FDJ_DOSSIER_DONNEES);
+declarerSchema();
+if (!app.requestSingleInstanceLock()) app.quit();
+
+let consoleFenetre: BrowserWindow | null = null;
+let coffre: Coffre;
+let session: Session;
+let cache: CacheMedias | null = null;
+let sortie: GestionSortie;
+let lecteur: LecteurPlaylist;
+let textes: FichierChiffre<Texte[]> | null = null;
+let playlists: FichierChiffre<Playlist[]> | null = null;
+let minuterieSynchro: NodeJS.Timeout | null = null;
+
+const etat: EtatApp = {
+  phase: 'demarrage',
+  serveur: '',
+  version: app.getVersion(),
+  poste: null,
+  utilisateur: null,
+  enLigne: false,
+  doitChangerMotDePasse: false,
+  message: null,
+  synchro: { enCours: false, fait: 0, total: 0, derniere: null, erreur: null },
+};
+
+function envoyerConsole(canal: string, valeur: unknown): void {
+  if (consoleFenetre && !consoleFenetre.isDestroyed()) consoleFenetre.webContents.send(canal, valeur);
+}
+
+function publierEtat(maj: Partial<EtatApp> = {}): void {
+  Object.assign(etat, maj);
+  const d = session.donnees;
+  etat.serveur = d.serveur;
+  etat.poste = d.poste ? { id: d.poste.id, nom: d.poste.nom } : null;
+  etat.utilisateur = session.utilisateur;
+  etat.doitChangerMotDePasse = session.doitChangerMotDePasse;
+  etat.synchro.derniere ??= d.derniereSynchro ?? null;
+  envoyerConsole('console:etat', etat);
+}
+
+// ---------- Cache et données locales ----------
+
+/** Ouvre le cache du poste et les données (textes, playlists) de l'utilisateur connecté. */
+function ouvrirDonnees(): void {
+  const d = session.donnees;
+  let cle = d.cleCache;
+  if (!cle) {
+    cle = randomBytes(32).toString('base64');
+    coffre.ecrire({ ...d, cleCache: cle });
+  }
+  const k = Buffer.from(cle, 'base64');
+  const racine = join(app.getPath('userData'), 'cache');
+  cache = new CacheMedias(racine, k);
+  const u = session.utilisateur;
+  if (u) {
+    const dossier = join(app.getPath('userData'), 'donnees', createHash('sha256').update(u.email).digest('hex').slice(0, 16));
+    mkdirSync(dossier, { recursive: true });
+    textes = new FichierChiffre(join(dossier, 'textes.bin'), k, () => []);
+    playlists = new FichierChiffre(join(dossier, 'playlists.bin'), k, () => []);
+  }
+}
+
+function fermerDonnees(): void {
+  lecteur.arreter();
+  textes = null;
+  playlists = null;
+}
+
+/** Médias, textes et playlists : tout ce qui est local part avec la clé du cache. */
+function effacerLocal(): void {
+  for (const d of ['cache', 'donnees']) rmSync(join(app.getPath('userData'), d), { recursive: true, force: true });
+}
+
+/** Poste révoqué par un Admin : on efface tout ce qui est local. */
+function posteRevoque(): void {
+  arreterMinuteries();
+  fermerDonnees();
+  sortie.envoyer({ type: 'scene', scene: { genre: 'noir' } });
+  cache = null;
+  effacerLocal();
+  session.oublierPoste();
+  publierEtat({ phase: 'enrolement', enLigne: false, message: 'Ce poste a été révoqué par un administrateur. Le contenu local a été effacé. Demande un nouveau code d’enrôlement.' });
+}
+
+// ---------- Synchronisation ----------
+
+let synchroEnCours: Promise<void> | null = null;
+
+async function synchroniser(): Promise<void> {
+  synchroEnCours ??= (async () => {
+    if (!cache) return;
+    publierEtat({ synchro: { ...etat.synchro, enCours: true, fait: 0, total: 0, erreur: null } });
+    try {
+      const publies = await session.appel<Media[]>('GET', '/medias?publies=1');
+      const c = cache;
+      const r = await c.synchroniser(publies, (m) => session.telecharger(`/medias/${m.id}/fichier`), (p) => {
+        publierEtat({ synchro: { ...etat.synchro, enCours: true, fait: p.fait, total: p.total } });
+      });
+      const derniere = new Date().toISOString();
+      coffre.ecrire({ ...coffre.lire(), derniereSynchro: derniere });
+      publierEtat({
+        enLigne: true,
+        synchro: { enCours: false, fait: r.telecharges, total: r.telecharges, derniere, erreur: r.erreurs.length ? r.erreurs.join(' ; ') : null },
+      });
+    } catch (e) {
+      if (estPosteRevoque(e)) return posteRevoque();
+      if (e instanceof ErreurApi && e.statut === 401) {
+        fermerDonnees();
+        publierEtat({ phase: 'connexion', message: 'Ta session a expiré : reconnecte-toi.', synchro: { ...etat.synchro, enCours: false } });
+        return;
+      }
+      publierEtat({ enLigne: !(e instanceof ErreurReseau), synchro: { ...etat.synchro, enCours: false, erreur: (e as Error).message } });
+    } finally {
+      envoyerConsole('console:catalogue', null);
+    }
+  })().finally(() => { synchroEnCours = null; });
+  return synchroEnCours;
+}
+
+function arreterMinuteries(): void {
+  if (minuterieSynchro) clearTimeout(minuterieSynchro);
+  minuterieSynchro = null;
+}
+
+/** En ligne : synchro toutes les 5 min. Hors ligne : nouvel essai de reconnexion chaque minute. */
+function planifier(): void {
+  arreterMinuteries();
+  if (etat.phase !== 'pret') return;
+  minuterieSynchro = setTimeout(async () => {
+    if (!etat.enLigne) {
+      const r = await session.reprendre().catch(() => 'hors_ligne' as const);
+      if (r === 'poste_revoque') return posteRevoque();
+      if (r === 'connexion') {
+        fermerDonnees();
+        return publierEtat({ phase: 'connexion', message: 'Ta session a expiré : reconnecte-toi.' });
+      }
+      publierEtat({ enLigne: r === 'en_ligne' });
+    }
+    if (etat.enLigne) await synchroniser();
+    planifier();
+  }, etat.enLigne ? INTERVALLE_SYNCHRO_MS : INTERVALLE_RECONNEXION_MS);
+}
+
+async function entrer(enLigne: boolean): Promise<void> {
+  ouvrirDonnees();
+  publierEtat({ phase: 'pret', enLigne, message: enLigne ? null : 'Mode hors ligne : diffusion du contenu déjà synchronisé.' });
+  envoyerConsole('console:catalogue', null);
+  if (enLigne && !session.doitChangerMotDePasse) await synchroniser();
+  planifier();
+}
+
+// ---------- Diffusion ----------
+
+function scenePour(source: Source, boucle: boolean): Scene | null {
+  if (source.genre === 'media') {
+    const f = cache?.trouver(source.mediaId);
+    if (!f) return null;
+    if (f.media.type === 'image') return { genre: 'image', url: urlMedia(f.media.id), titre: f.media.titre };
+    if (f.media.type === 'video') return { genre: 'video', url: urlMedia(f.media.id), titre: f.media.titre, boucle };
+    return null;
+  }
+  const t = textes?.lire().find((x) => x.id === source.texteId);
+  if (!t) return null;
+  let fond: { type: 'image' | 'video'; url: string } | null = null;
+  if (t.style.fondMediaId) {
+    const f = cache?.trouver(t.style.fondMediaId);
+    if (f && (f.media.type === 'image' || f.media.type === 'video')) fond = { type: f.media.type, url: urlMedia(f.media.id) };
+  }
+  return { genre: 'texte', titre: t.titre, contenu: t.contenu, style: t.style, fond };
+}
+
+// ---------- IPC ----------
+
+async function resultat<T>(fn: () => Promise<T>): Promise<Resultat<T>> {
+  try {
+    return { ok: true, valeur: await fn() };
+  } catch (e) {
+    if (estPosteRevoque(e)) {
+      posteRevoque();
+      return { ok: false, message: 'Ce poste a été révoqué.', code: 'poste_invalide' };
+    }
+    if (e instanceof ErreurApi) return { ok: false, message: e.message, code: e.code };
+    return { ok: false, message: (e as Error).message };
+  }
+}
+
+/** Seule la fenêtre console peut piloter l'app. */
+function depuisConsole(ev: IpcMainInvokeEvent): void {
+  if (!consoleFenetre || ev.sender.id !== consoleFenetre.webContents.id) throw new Error('Appel refusé.');
+}
+
+function exiger<T>(v: T | null): T {
+  if (!v) throw new Error('Connexion requise.');
+  return v;
+}
+
+function brancherIpc(): void {
+  const gerer = (canal: string, fn: (...args: any[]) => unknown) =>
+    ipcMain.handle(canal, (ev, ...args) => {
+      depuisConsole(ev);
+      return fn(...args);
+    });
+
+  gerer('etat', () => etat);
+
+  gerer('enroler', (serveur: string, code: string) => resultat(async () => {
+    const s = normaliserServeur(serveur);
+    await session.enroler(s, String(code));
+    publierEtat({ phase: 'connexion', message: 'Poste enrôlé. Tu peux te connecter.' });
+    return null;
+  }));
+
+  gerer('connexion', (email: string, mdp: string) => resultat(() => session.connexion(String(email), String(mdp))));
+
+  const apresConnexion = async (r: { etape: string }) => {
+    if (r.etape === 'connecte') await entrer(true);
+    return r;
+  };
+  gerer('verifierTotp', (code: string) => resultat(async () => apresConnexion(await session.verifierTotp(String(code)))));
+  gerer('initierTotp', () => resultat(() => session.initierTotp()));
+  gerer('activerTotp', (code: string) => resultat(async () => apresConnexion(await session.activerTotp(String(code)))));
+
+  gerer('changerMotDePasse', (actuel: string, nouveau: string) => resultat(async () => {
+    await session.changerMotDePasse(String(actuel), String(nouveau));
+    publierEtat();
+    void synchroniser();
+    return null;
+  }));
+
+  gerer('deconnexion', async () => {
+    arreterMinuteries();
+    fermerDonnees();
+    sortie.envoyer({ type: 'scene', scene: { genre: 'noir' } });
+    await session.deconnexion();
+    publierEtat({ phase: 'connexion', message: 'Tu es déconnecté.' });
+  });
+
+  gerer('synchroniser', () => synchroniser());
+  gerer('catalogue', () => cache?.medias() ?? []);
+
+  gerer('textes', () => textes?.lire() ?? []);
+  gerer('enregistrerTexte', (t: Texte) => {
+    const f = exiger(textes);
+    const liste = f.lire().filter((x) => x.id !== t.id);
+    f.ecrire([...liste, { ...t, modifieLe: new Date().toISOString() }]);
+  });
+  gerer('supprimerTexte', (id: string) => {
+    const f = exiger(textes);
+    f.ecrire(f.lire().filter((x) => x.id !== id));
+  });
+  gerer('playlists', () => playlists?.lire() ?? []);
+  gerer('enregistrerPlaylist', (p: Playlist) => {
+    const f = exiger(playlists);
+    const liste = f.lire().filter((x) => x.id !== p.id);
+    f.ecrire([...liste, { ...p, modifieLe: new Date().toISOString() }]);
+  });
+  gerer('supprimerPlaylist', (id: string) => {
+    const f = exiger(playlists);
+    f.ecrire(f.lire().filter((x) => x.id !== id));
+  });
+
+  gerer('diffuser', async (source: Source, options?: { boucle?: boolean }) => resultat(async () => {
+    const scene = scenePour(source, !!options?.boucle);
+    if (!scene) throw new Error('Contenu introuvable ou pas encore téléchargé.');
+    lecteur.arreter();
+    if (!sortie.etat().ouverte) await sortie.ouvrir(sortie.ecranParDefaut());
+    sortie.envoyer({ type: 'scene', scene });
+    return null;
+  }));
+  gerer('noir', () => {
+    lecteur.arreter();
+    sortie.envoyer({ type: 'scene', scene: { genre: 'noir' } });
+  });
+  gerer('commande', (c: CommandeSortie) => {
+    if (['lecture', 'pause', 'position', 'volume'].includes(c.type)) sortie.envoyer(c);
+  });
+  gerer('jouerSon', async (mediaId: string | null) => {
+    if (!mediaId) return sortie.envoyer({ type: 'son', url: null });
+    const f = cache?.trouver(mediaId);
+    if (!f || f.media.type !== 'son') return;
+    if (!sortie.etat().ouverte) await sortie.ouvrir(sortie.ecranParDefaut());
+    sortie.envoyer({ type: 'son', url: urlMedia(mediaId), titre: f.media.titre });
+  });
+
+  gerer('lancerPlaylist', (id: string, index?: number) => resultat(async () => {
+    const p = exiger(playlists).lire().find((x) => x.id === id);
+    if (!p) throw new Error('Playlist introuvable.');
+    if (!sortie.etat().ouverte) await sortie.ouvrir(sortie.ecranParDefaut());
+    if (!lecteur.lancer(p, index ?? 0)) throw new Error('La playlist est vide.');
+    return null;
+  }));
+  gerer('playlistSuivant', () => lecteur.suivant());
+  gerer('playlistPrecedent', () => lecteur.precedent());
+  gerer('arreterPlaylist', () => lecteur.arreter());
+
+  gerer('ouvrirSortie', (ecranId: number | null) => sortie.ouvrir(ecranId));
+  gerer('fermerSortie', () => sortie.fermer());
+  gerer('etatSortie', () => sortie.etat());
+
+  // Messages de la fenêtre de sortie.
+  ipcMain.on('sortie:pret', (ev) => { if (sortie.appartient(ev.sender.id)) sortie.pret(); });
+  ipcMain.on('sortie:etat', (ev, e: EtatLecture) => { if (sortie.appartient(ev.sender.id)) envoyerConsole('console:lecture', e); });
+  ipcMain.on('sortie:fin', (ev) => { if (sortie.appartient(ev.sender.id)) lecteur.finVideo(); });
+}
+
+// ---------- Fenêtres ----------
+
+function creerConsole(): void {
+  consoleFenetre = new BrowserWindow({
+    title: 'FDJ Events',
+    width: 1400,
+    height: 880,
+    minWidth: 1024,
+    minHeight: 640,
+    backgroundColor: '#0f1724',
+    show: false,
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: join(__dirname, 'preload-console.cjs'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+    },
+  });
+  securiserFenetre(consoleFenetre);
+  consoleFenetre.once('ready-to-show', () => consoleFenetre?.show());
+  consoleFenetre.on('closed', () => {
+    consoleFenetre = null;
+    app.quit();
+  });
+  void consoleFenetre.loadFile(join(DOSSIER_RENDU, 'console.html'));
+}
+
+async function demarrer(): Promise<void> {
+  Menu.setApplicationMenu(null);
+  mkdirSync(app.getPath('userData'), { recursive: true });
+  coffre = new Coffre(join(app.getPath('userData'), 'coffre.bin'));
+  await coffre.charger();
+  const client = new ClientApi((url, init) => net.fetch(url, init), () => coffre.lire().serveur, `FDJ-Events-Desktop/${app.getVersion()} (${process.platform})`);
+  session = new Session(client, coffre, { plateforme: `${process.platform} ${process.arch}`, version: app.getVersion() });
+  sortie = new GestionSortie(DOSSIER_RENDU, (e) => envoyerConsole('console:sortie', e));
+  lecteur = new LecteurPlaylist({
+    scene: scenePour,
+    afficher: (scene) => sortie.envoyer({ type: 'scene', scene }),
+    etat: (e: EtatPlaylist | null) => envoyerConsole('console:playlist', e),
+  });
+  brancherProtocole(() => cache);
+  brancherIpc();
+  // Pas de mise en veille de l'écran pendant une animation.
+  powerSaveBlocker.start('prevent-display-sleep');
+  creerConsole();
+
+  if (!coffre.disponible) return publierEtat({ phase: 'enrolement', message: 'Le chiffrement du système est indisponible sur ce PC : l’app ne peut pas conserver ses identifiants en sécurité.' });
+  if (!session.donnees.poste) {
+    effacerLocal(); // restes d'un ancien enrôlement, illisibles sans leur clé
+    return publierEtat({ phase: 'enrolement' });
+  }
+  const r = await session.reprendre().catch(() => 'connexion' as const);
+  if (r === 'poste_revoque') return posteRevoque();
+  if (r === 'connexion') return publierEtat({ phase: 'connexion' });
+  await entrer(r === 'en_ligne');
+}
+
+app.on('second-instance', () => {
+  if (consoleFenetre) {
+    if (consoleFenetre.isMinimized()) consoleFenetre.restore();
+    consoleFenetre.focus();
+  }
+});
+app.on('window-all-closed', () => app.quit());
+// Avant de quitter, on termine l'écriture du coffre (jeton de rafraîchissement à jour).
+let fermeture = false;
+app.on('will-quit', (e) => {
+  if (fermeture || !coffre) return;
+  e.preventDefault();
+  fermeture = true;
+  void coffre.vider().finally(() => app.exit(0));
+});
+app.whenReady().then(demarrer).catch((e) => {
+  console.error(e);
+  app.quit();
+});

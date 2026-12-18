@@ -3,7 +3,7 @@ import { preparerContexte } from './demarrage.js';
 
 const ctx = await preparerContexte();
 const app = await construireApp(ctx);
-if (!ctx.stockage.client) app.log.warn('Stockage S3 non configuré (S3_CLE_ID ou fichier secret manquant).');
+if ((await ctx.stockage.etat()) === 'non_configure') app.log.warn('Stockage S3 non configuré (S3_CLE_ID ou fichier secret manquant).');
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, async () => {
