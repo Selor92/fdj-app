@@ -15,13 +15,17 @@ export async function routesPostes(app: FastifyInstance): Promise<void> {
   const admins = { preHandler: exiger(ctx, 'super_admin', 'admin') };
 
   app.get('/postes', admins, async () => {
-    return ctx.pool.query(
+    // Version publiée (mises à jour automatiques) : on signale les postes en retard.
+    const [v] = await ctx.pool.query('SELECT version FROM versions_app WHERE publiee = 1 LIMIT 1');
+    const publiee: string | null = v?.version ?? null;
+    const postes: { versionApp: string | null }[] = await ctx.pool.query(
       `SELECT p.id, p.nom, p.statut, p.plateforme, p.version_app AS versionApp, p.cree_le AS creeLe,
               p.code_expire_le AS codeExpireLe, p.enrole_le AS enroleLe, p.revoque_le AS revoqueLe,
               p.derniere_activite AS derniereActivite, c.nom AS creePar
        FROM postes p LEFT JOIN comptes c ON c.id = p.cree_par
        ORDER BY FIELD(p.statut, 'actif', 'en_attente', 'revoque'), p.nom`,
     );
+    return postes.map((p) => ({ ...p, versionPubliee: publiee, aJour: publiee && p.versionApp ? p.versionApp === publiee : null }));
   });
 
   app.post('/postes', admins, async (req, rep) => {

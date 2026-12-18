@@ -1,176 +1,291 @@
-// Plateau « Thématiques » : les scènes rangées en vignettes dans 5 catalogues, comme l'ancienne app.
-// Clic = à l'antenne, double-clic = modifier, glisser = ranger (ou changer de catalogue).
+// Plateau « Thématiques » : scènes et séquences rangées en vignettes dans des catalogues (onglets),
+// comme l'ancienne app. Clic = à l'antenne, double-clic = modifier, glisser = ranger.
+// Les Admins renomment un onglet au double-clic et en ajoutent avec « + ».
 import { useMemo, useRef, useState } from 'react';
-import type { Composition } from '../../shared/types';
-import { NB_CATALOGUES } from '../../shared/types';
-import { CASES_PAR_CATALOGUE, deplacerSurPlateau, nouvelleComposition, premiereCaseLibre } from '../../shared/compositions';
+import type { Catalogue, Composition, Playlist, Scene } from '../../shared/types';
+import { CASES_PAR_CATALOGUE, deplacerSurPlateau, MAX_CATALOGUES, nouvelleComposition, premiereCaseLibre } from '../../shared/compositions';
 import type { Donnees } from './Principal';
 import { Apercu } from './Apercu';
-import { sceneDeComposition } from './scenes';
+import { mediaRendu, sceneDeComposition } from './scenes';
 import { fdj, nouvelId } from './outils';
 
 const DELAI_DOUBLE_CLIC = 260;
 const COLONNES = 6;
 
-export function Plateau({ d, catalogue, setCatalogue, ouvrir }: {
+interface Commun { id: string; catalogue: number; place: number; titre: string; equipe?: boolean; publie?: boolean; enAttente?: boolean }
+/** Ce qu'une case peut contenir. */
+type Element = (Commun & { genre: 'scene'; c: Composition }) | (Commun & { genre: 'sequence'; p: Playlist });
+
+export function Plateau({ d, catalogue, setCatalogue, ouvrir, ouvrirSequence }: {
   d: Donnees;
   catalogue: number;
   setCatalogue: (n: number) => void;
   ouvrir: (id: string) => void;
+  ouvrirSequence: (id: string) => void;
 }) {
   const [glisse, setGlisse] = useState<string | null>(null);
   const [survol, setSurvol] = useState<string | null>(null);
   const [antenne, setAntenne] = useState<string | null>(null);
+  const [menuCase, setMenuCase] = useState<number | null>(null);
   const clic = useRef<{ id: string; minuterie: ReturnType<typeof setTimeout> } | null>(null);
 
-  // Les scènes de l'équipe ont leur case ; une scène personnelle qui tombe sur une case prise
+  const elements = useMemo<Element[]>(() => [
+    ...d.compositions.map((c) => ({ genre: 'scene' as const, id: c.id, catalogue: c.catalogue, place: c.place, titre: c.titre, equipe: c.equipe, publie: c.publie, enAttente: c.enAttente, c })),
+    ...d.playlists.filter((p) => p.catalogue != null).map((p) => ({ genre: 'sequence' as const, id: p.id, catalogue: p.catalogue!, place: p.place ?? 0, titre: p.titre, equipe: p.equipe, publie: p.publie, enAttente: p.enAttente, p })),
+  ], [d.compositions, d.playlists]);
+
+  // Onglets : ceux de l'équipe, plus ceux qu'utiliserait encore un contenu personnel.
+  const onglets = useMemo<Catalogue[]>(() => {
+    const m = new Map(d.catalogues.map((c) => [c.numero, c]));
+    for (const e of elements) if (!m.has(e.catalogue)) m.set(e.catalogue, { numero: e.catalogue, nom: `Catalogue ${e.catalogue}` });
+    return [...m.values()].sort((a, b) => a.numero - b.numero);
+  }, [d.catalogues, elements]);
+
+  // Les contenus de l'équipe ont leur case ; un contenu personnel qui tombe sur une case prise
   // s'affiche dans la première case libre.
   const parCase = useMemo(() => {
-    const m = new Map<number, Composition>();
-    const ici = d.compositions.filter((c) => c.catalogue === catalogue);
-    for (const c of ici.filter((x) => x.equipe)) if (!m.has(c.place)) m.set(c.place, c);
-    for (const c of ici.filter((x) => !x.equipe || m.get(x.place) !== x)) {
-      if (m.get(c.place) === c) continue;
-      let p = m.has(c.place) ? 0 : c.place;
+    const m = new Map<number, Element>();
+    const ici = elements.filter((e) => e.catalogue === catalogue);
+    for (const e of ici.filter((x) => x.equipe)) if (!m.has(e.place)) m.set(e.place, e);
+    const places = new Set(m.values());
+    for (const e of ici) {
+      if (places.has(e)) continue;
+      let p = m.has(e.place) ? 0 : e.place;
       while (m.has(p)) p++;
-      m.set(p, c);
+      m.set(p, e);
     }
     return m;
-  }, [d.compositions, catalogue]);
+  }, [elements, catalogue]);
   const maxPlace = Math.max(-1, ...parCase.keys());
-  /** Un User ne déplace ni ne modifie les scènes de l'équipe. */
-  const modifiable = (c: Composition) => d.admin || !c.equipe;
   const nbCases = Math.max(CASES_PAR_CATALOGUE, Math.ceil((maxPlace + 2) / COLONNES) * COLONNES);
+  /** Un User ne déplace ni ne modifie les contenus de l'équipe. */
+  const modifiable = (e: Element) => d.admin || !e.equipe;
 
-  const enregistrer = async (liste: Composition[]) => {
-    for (const c of liste) {
-      const r = await fdj().enregistrerComposition(c);
-      if (!r.ok) d.signaler(r.message);
-    }
+  const enregistrerElement = async (e: Element) => {
+    const r = e.genre === 'scene'
+      ? await fdj().enregistrerComposition({ ...e.c, catalogue: e.catalogue, place: e.place })
+      : await fdj().enregistrerPlaylist({ ...e.p, catalogue: e.catalogue, place: e.place });
+    if (!r.ok) d.signaler(r.message);
+  };
+  const deposer = async (cat: number, place: number | null) => {
+    const id = glisse;
+    setGlisse(null);
+    setSurvol(null);
+    if (!id) return;
+    const vus = [...elements.filter((x) => x.catalogue !== catalogue), ...[...parCase.entries()].map(([p, x]) => ({ ...x, place: p }))];
+    for (const e of deplacerSurPlateau(vus, id, cat, place)) await enregistrerElement(e);
     await d.recharger();
   };
 
-  const diffuser = async (c: Composition) => {
-    const r = await fdj().diffuser({ genre: 'composition', compositionId: c.id });
-    if (r.ok) setAntenne(c.id); else d.signaler(r.message);
+  const diffuser = async (e: Element) => {
+    const r = e.genre === 'scene'
+      ? await fdj().diffuser({ genre: 'composition', compositionId: e.id })
+      : await fdj().lancerPlaylist(e.id);
+    if (r.ok) setAntenne(e.id); else d.signaler(r.message);
   };
   // Un clic diffuse, un double-clic ouvre l'éditeur : on attend un instant pour les distinguer.
-  const surClic = (c: Composition) => {
-    if (clic.current?.id === c.id) return;
-    const minuterie = setTimeout(() => { clic.current = null; void diffuser(c); }, DELAI_DOUBLE_CLIC);
-    clic.current = { id: c.id, minuterie };
+  const surClic = (e: Element) => {
+    if (clic.current?.id === e.id) return;
+    const minuterie = setTimeout(() => { clic.current = null; void diffuser(e); }, DELAI_DOUBLE_CLIC);
+    clic.current = { id: e.id, minuterie };
   };
-  const surDoubleClic = (c: Composition) => {
+  const modifier = (e: { genre: Element['genre']; id: string }) => (e.genre === 'scene' ? ouvrir(e.id) : ouvrirSequence(e.id));
+  const surDoubleClic = (e: Element) => {
     if (clic.current) clearTimeout(clic.current.minuterie);
     clic.current = null;
-    if (modifiable(c)) return ouvrir(c.id);
-    if (confirm(`« ${c.titre} » est une scène de l’équipe.\n\nCréer ta propre copie pour la modifier ?`)) void copier(c, true);
+    if (modifiable(e)) return modifier(e);
+    const quoi = e.genre === 'scene' ? 'une scène' : 'une séquence';
+    if (confirm(`« ${e.titre} » est ${quoi} de l’équipe.\n\nCréer ta propre copie pour la modifier ? L’original reste dans le catalogue.`)) void copier(e, true);
   };
 
-  const creer = async (place: number) => {
-    const c: Composition = { ...nouvelleComposition(nouvelId(), catalogue, place), equipe: d.admin, publie: false };
-    const r = await fdj().enregistrerComposition(c);
+  const creer = async (place: number, genre: Element['genre']) => {
+    setMenuCase(null);
+    const id = nouvelId();
+    const r = genre === 'scene'
+      ? await fdj().enregistrerComposition({ ...nouvelleComposition(id, catalogue, place), equipe: d.admin, publie: false })
+      : await fdj().enregistrerPlaylist({ id, titre: 'Nouvelle séquence', elements: [], boucle: true, modifieLe: '', catalogue, place, equipe: d.admin, publie: false });
     if (!r.ok) return d.signaler(r.message);
     await d.recharger();
-    ouvrir(c.id);
+    modifier({ genre, id });
   };
-  /** Copie : privée pour un Admin, personnelle pour un User. */
-  const copier = async (c: Composition, ouvrirEnSuite = false) => {
-    const copie: Composition = {
-      ...structuredClone(c), id: nouvelId(), titre: `${c.titre} (copie)`, equipe: d.admin, publie: false, enAttente: undefined,
-      place: premiereCaseLibre([...parCase.values()], catalogue), catalogue,
-    };
-    const r = await fdj().enregistrerComposition(copie);
+  /** Copie : privée pour un Admin, personnelle pour un User (l'original ne bouge pas). */
+  const copier = async (e: Element, ouvrirEnSuite = false) => {
+    const id = nouvelId();
+    const place = premiereCaseLibre([...parCase.entries()].map(([p, x]) => ({ id: x.id, catalogue, place: p })), catalogue);
+    const commun = { id, titre: `${e.titre} (ma version)`, equipe: d.admin, publie: false, enAttente: undefined, catalogue, place };
+    if (d.admin) commun.titre = `${e.titre} (copie)`;
+    const r = e.genre === 'scene'
+      ? await fdj().enregistrerComposition({ ...structuredClone(e.c), ...commun })
+      : await fdj().enregistrerPlaylist({ ...structuredClone(e.p), ...commun });
     if (!r.ok) return d.signaler(r.message);
     await d.recharger();
-    if (ouvrirEnSuite) ouvrir(copie.id);
+    if (ouvrirEnSuite) modifier({ genre: e.genre, id });
   };
-  const supprimer = async (c: Composition) => {
-    const avert = c.equipe && c.publie ? '\n\nElle disparaîtra aussi de tous les postes.' : '';
-    if (!confirm(`Supprimer la scène « ${c.titre} » ?${avert}`)) return;
-    const r = await fdj().supprimerComposition(c.id);
+  const supprimer = async (e: Element) => {
+    const avert = e.equipe && e.publie ? '\n\nElle disparaîtra aussi de tous les postes.' : '';
+    if (!confirm(`Supprimer « ${e.titre} » ?${avert}`)) return;
+    const r = e.genre === 'scene' ? await fdj().supprimerComposition(e.id) : await fdj().supprimerPlaylist(e.id);
     if (!r.ok) d.signaler(r.message);
     await d.recharger();
   };
-  const publier = async (c: Composition, publie: boolean) => {
-    const r = await fdj().publierComposition(c.id, publie);
+  const publier = async (e: Element, publie: boolean) => {
+    const r = e.genre === 'scene' ? await fdj().publierComposition(e.id, publie) : await fdj().publierPlaylist(e.id, publie);
     if (!r.ok) return d.signaler(r.message);
-    if (r.valeur.mediasPublies) d.signaler(`${r.valeur.mediasPublies} média(s) utilisé(s) par la scène ont aussi été publiés.`);
+    d.informer(publiesEnPlus(r.valeur));
     await d.recharger();
-  };
-  const deposer = (cat: number, place: number | null) => {
-    if (glisse) void enregistrer(deplacerSurPlateau([...d.compositions.filter((x) => x.catalogue !== catalogue), ...[...parCase.entries()].map(([p, x]) => ({ ...x, place: p }))], glisse, cat, place));
-    setGlisse(null);
-    setSurvol(null);
   };
 
   return (
     <section className="plateau">
-      <div className="catalogues" role="tablist" aria-label="Catalogues">
-        {Array.from({ length: NB_CATALOGUES }, (_, i) => i + 1).map((n) => {
-          const nb = d.compositions.filter((c) => c.catalogue === n).length;
-          return (
-            <button key={n} type="button" role="tab" aria-selected={n === catalogue}
-              className={survol === `cat-${n}` ? 'cible' : undefined}
-              onClick={() => setCatalogue(n)}
-              onDragOver={(e) => { if (glisse) { e.preventDefault(); setSurvol(`cat-${n}`); } }}
-              onDragLeave={() => setSurvol(null)}
-              onDrop={(e) => { e.preventDefault(); deposer(n, null); }}>
-              Catalogue {n} {nb > 0 && <span className="doux">({nb})</span>}
-            </button>
-          );
-        })}
-        <span className="aide doux petit-texte">
-          Clic : à l’antenne · Double-clic : modifier · Glisser : ranger
-          {d.admin && ' · Une scène reste privée tant qu’elle n’est pas publiée'}
-        </span>
-      </div>
-      <ul className="cases" style={{ gridTemplateColumns: `repeat(${COLONNES}, minmax(0, 1fr))` }}>
+      <Onglets d={d} onglets={onglets} catalogue={catalogue} setCatalogue={setCatalogue} survol={survol} setSurvol={setSurvol}
+        glisse={glisse} deposer={(n) => void deposer(n, null)} vide={(n) => !elements.some((e) => e.catalogue === n)} />
+      <ul className="cases" style={{ gridTemplateColumns: `repeat(${COLONNES}, minmax(0, 1fr))` }} onPointerLeave={() => setMenuCase(null)}>
         {Array.from({ length: nbCases }, (_, place) => {
-          const c = parCase.get(place);
+          const e = parCase.get(place);
           const cle = `case-${place}`;
           const cibler = {
-            onDragOver: (e: React.DragEvent) => { if (glisse && (!c || modifiable(c))) { e.preventDefault(); setSurvol(cle); } },
+            onDragOver: (ev: React.DragEvent) => { if (glisse && (!e || modifiable(e))) { ev.preventDefault(); setSurvol(cle); } },
             onDragLeave: () => setSurvol((s) => (s === cle ? null : s)),
-            onDrop: (e: React.DragEvent) => { e.preventDefault(); deposer(catalogue, place); },
+            onDrop: (ev: React.DragEvent) => { ev.preventDefault(); void deposer(catalogue, place); },
           };
-          if (!c) {
+          if (!e) {
             return (
               <li key={cle} className={`case vide ${survol === cle ? 'cible' : ''}`} {...cibler}>
-                <button type="button" className="ajouter-scene" onClick={() => void creer(place)} aria-label={`Nouvelle scène (case ${place + 1})`}>+</button>
+                {menuCase === place
+                  ? (
+                    <div className="choix-creation">
+                      <button type="button" onClick={() => void creer(place, 'scene')}>+ Scène</button>
+                      <button type="button" className="secondaire" onClick={() => void creer(place, 'sequence')}>+ Séquence</button>
+                    </div>
+                  )
+                  : <button type="button" className="ajouter-scene" onClick={() => setMenuCase(place)} aria-label={`Ajouter (case ${place + 1})`}>+</button>}
               </li>
             );
           }
           return (
-            <li key={cle} className={`case ${survol === cle ? 'cible' : ''} ${glisse === c.id ? 'en-glisse' : ''} ${antenne === c.id ? 'antenne' : ''}`} {...cibler}>
-              <div className="tuile" role="button" tabIndex={0} draggable={modifiable(c)}
-                title={`${c.titre}\nClic : à l’antenne · Double-clic : ${modifiable(c) ? 'modifier' : 'faire ma copie'}`}
-                onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', c.id); setGlisse(c.id); }}
+            <li key={cle} className={`case ${survol === cle ? 'cible' : ''} ${glisse === e.id ? 'en-glisse' : ''} ${antenne === e.id ? 'antenne' : ''}`} {...cibler}>
+              <div className={`tuile ${e.genre === 'sequence' ? 'sequence' : ''}`} role="button" tabIndex={0} draggable={modifiable(e)}
+                title={`${e.titre}\nClic : ${e.genre === 'scene' ? 'à l’antenne' : 'lancer la séquence'} · Double-clic : ${modifiable(e) ? 'modifier' : 'faire ma version'}`}
+                onDragStart={(ev) => { ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setData('text/plain', e.id); setGlisse(e.id); }}
                 onDragEnd={() => { setGlisse(null); setSurvol(null); }}
-                onClick={() => surClic(c)}
-                onDoubleClick={() => surDoubleClic(c)}
-                onKeyDown={(e) => { if (e.key === 'Enter') void diffuser(c); }}>
-                <Apercu scene={sceneDeComposition(c, d.medias)} fige />
-                <span className="nom-tuile">{c.titre}</span>
+                onClick={() => surClic(e)}
+                onDoubleClick={() => surDoubleClic(e)}
+                onKeyDown={(ev) => { if (ev.key === 'Enter') void diffuser(e); }}>
+                <Apercu scene={vignette(e, d)} fige />
+                <span className="nom-tuile">{e.genre === 'sequence' && <span className="ico-sequence">▶▶ </span>}{e.titre}</span>
+                {e.genre === 'sequence' && <span className="compte-sequence">Séquence · {e.p.elements.length}</span>}
                 {d.admin && (
-                  <span className={`badge-tuile ${c.publie ? 'publie' : ''}`}>
-                    {c.enAttente ? '⏳ ' : ''}{c.publie ? 'Publiée' : 'Privée'}
-                  </span>
+                  <span className={`badge-tuile ${e.publie ? 'publie' : ''}`}>{e.enAttente ? '⏳ ' : ''}{e.publie ? 'Publiée' : 'Privée'}</span>
                 )}
-                {!d.admin && c.equipe && <span className="badge-tuile equipe">Équipe</span>}
+                {!d.admin && e.equipe && <span className="badge-tuile equipe">Équipe</span>}
+                {!d.admin && !e.equipe && <span className="badge-tuile perso">Ma version</span>}
               </div>
               <div className="actions-tuile">
-                {d.admin && (c.publie
-                  ? <button type="button" onClick={() => void publier(c, false)} title="Retirer des postes (dépublier)" aria-label="Dépublier">⊘</button>
-                  : <button type="button" className="vert" onClick={() => void publier(c, true)} title="Publier sur tous les postes" aria-label="Publier">⇪</button>)}
-                {modifiable(c) && <button type="button" onClick={() => ouvrir(c.id)} title="Modifier" aria-label="Modifier">✎</button>}
-                <button type="button" onClick={() => void copier(c)} title={modifiable(c) ? 'Dupliquer' : 'Faire ma copie'} aria-label="Dupliquer">⧉</button>
-                {modifiable(c) && <button type="button" onClick={() => void supprimer(c)} title="Supprimer" aria-label="Supprimer">✕</button>}
+                {d.admin && (e.publie
+                  ? <button type="button" onClick={() => void publier(e, false)} title="Retirer des postes (dépublier)" aria-label="Dépublier">⊘</button>
+                  : <button type="button" className="vert" onClick={() => void publier(e, true)} title="Publier sur tous les postes" aria-label="Publier">⇪</button>)}
+                {modifiable(e) && <button type="button" onClick={() => modifier(e)} title="Modifier" aria-label="Modifier">✎</button>}
+                <button type="button" onClick={() => void copier(e)} title={modifiable(e) ? 'Dupliquer' : 'Faire ma version'} aria-label="Dupliquer">⧉</button>
+                {modifiable(e) && <button type="button" onClick={() => void supprimer(e)} title="Supprimer" aria-label="Supprimer">✕</button>}
               </div>
             </li>
           );
         })}
       </ul>
     </section>
+  );
+}
+
+/** Message après une publication : scènes et médias publiés en même temps. */
+export function publiesEnPlus(r: Record<string, number>): string | null {
+  const parties = [r.scenesPubliees && `${r.scenesPubliees} scène(s)`, r.mediasPublies && `${r.mediasPublies} média(s)`].filter(Boolean);
+  return parties.length ? `Publiés en même temps : ${parties.join(' et ')}.` : null;
+}
+
+/** Image d'une séquence : son premier élément. */
+function vignette(e: Element, d: Donnees): Scene {
+  if (e.genre === 'scene') return sceneDeComposition(e.c, d.medias);
+  const premier = e.p.elements[0]?.source;
+  if (!premier) return { genre: 'noir' };
+  if (premier.genre === 'media') {
+    const m = mediaRendu(d.medias, premier.mediaId);
+    if (!m) return { genre: 'noir' };
+    return m.type === 'image' ? { genre: 'image', url: m.url, titre: '' } : { genre: 'video', url: m.url, titre: '', boucle: false };
+  }
+  const id = premier.genre === 'composition' ? premier.compositionId : premier.texteId;
+  const c = d.compositions.find((x) => x.id === id);
+  return c ? sceneDeComposition(c, d.medias) : { genre: 'noir' };
+}
+
+function Onglets({ d, onglets, catalogue, setCatalogue, survol, setSurvol, glisse, deposer, vide }: {
+  d: Donnees; onglets: Catalogue[]; catalogue: number; setCatalogue: (n: number) => void;
+  survol: string | null; setSurvol: (s: string | null) => void; glisse: string | null;
+  deposer: (n: number) => void; vide: (n: number) => boolean;
+}) {
+  const [edition, setEdition] = useState<number | null>(null);
+  const [nom, setNom] = useState('');
+
+  const valider = async () => {
+    const n = edition;
+    setEdition(null);
+    const c = onglets.find((x) => x.numero === n);
+    if (n === null || !nom.trim() || nom.trim() === c?.nom) return;
+    const r = await fdj().nommerCatalogue(n, nom.trim());
+    if (!r.ok) d.signaler(r.message);
+    await d.recharger();
+  };
+  const ajouter = async () => {
+    const numero = Math.max(0, ...onglets.map((c) => c.numero)) + 1;
+    if (numero > MAX_CATALOGUES) return d.signaler(`${MAX_CATALOGUES} catalogues au maximum.`);
+    const r = await fdj().nommerCatalogue(numero, `Catalogue ${numero}`);
+    if (!r.ok) return d.signaler(r.message);
+    await d.recharger();
+    setCatalogue(numero);
+    setEdition(numero);
+    setNom(`Catalogue ${numero}`);
+  };
+  const supprimer = async (n: number) => {
+    setEdition(null);
+    const r = await fdj().supprimerCatalogue(n);
+    if (!r.ok) return d.signaler(r.message);
+    await d.recharger();
+    setCatalogue(onglets.find((c) => c.numero !== n)?.numero ?? 1);
+  };
+
+  return (
+    <div className="catalogues" role="tablist" aria-label="Catalogues">
+      {onglets.map((c) => {
+        if (edition === c.numero) {
+          return (
+            <span key={c.numero} className="onglet-edition">
+              <input autoFocus value={nom} maxLength={60} aria-label="Nom du catalogue" onChange={(e) => setNom(e.target.value)}
+                onFocus={(e) => e.target.select()}
+                onBlur={() => void valider()}
+                onKeyDown={(e) => { if (e.key === 'Enter') void valider(); if (e.key === 'Escape') { e.stopPropagation(); setEdition(null); } }} />
+              {vide(c.numero) && onglets.length > 1 && (
+                <button type="button" className="danger petit" title="Supprimer cet onglet vide" onPointerDown={(e) => e.preventDefault()} onClick={() => void supprimer(c.numero)}>✕</button>
+              )}
+            </span>
+          );
+        }
+        return (
+          <button key={c.numero} type="button" role="tab" aria-selected={c.numero === catalogue}
+            className={survol === `cat-${c.numero}` ? 'cible' : undefined}
+            title={d.admin ? 'Double-clic pour renommer' : undefined}
+            onClick={() => setCatalogue(c.numero)}
+            onDoubleClick={() => { if (d.admin) { setEdition(c.numero); setNom(c.nom); } }}
+            onDragOver={(e) => { if (glisse) { e.preventDefault(); setSurvol(`cat-${c.numero}`); } }}
+            onDragLeave={() => setSurvol(null)}
+            onDrop={(e) => { e.preventDefault(); deposer(c.numero); }}>
+            {c.nom}
+          </button>
+        );
+      })}
+      {d.admin && <button type="button" className="ajout-onglet" title="Ajouter un catalogue" aria-label="Ajouter un catalogue" onClick={() => void ajouter()}>+</button>}
+      <span className="aide doux petit-texte">
+        Clic : à l’antenne · Double-clic : modifier · Glisser : ranger
+        {d.admin && ' · Double-clic sur un onglet : renommer'}
+      </span>
+    </div>
   );
 }

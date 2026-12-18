@@ -7,6 +7,8 @@ import { journaliser } from '../audit.js';
 import { introuvable } from '../erreurs.js';
 import { exiger, utilisateur } from '../garde.js';
 
+export const MAX_CATALOGUES = 50;
+
 const coord = z.number().finite().min(-20000).max(20000);
 const couleur = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 const commun = {
@@ -38,7 +40,7 @@ const couche = z.discriminatedUnion('genre', [
 ]);
 export const schemaComposition = z.object({
   titre: z.string().trim().min(1).max(200),
-  catalogue: z.number().int().min(1).max(5),
+  catalogue: z.number().int().min(1).max(MAX_CATALOGUES),
   place: z.number().int().min(0).max(9999),
   fond: z.object({ couleur, mediaId: z.uuid().nullable() }),
   couches: z.array(couche).max(60),
@@ -55,8 +57,15 @@ const formater = (l: Ligne) => {
 };
 const COLONNES = `k.id, k.titre, k.catalogue, k.place, k.donnees, k.publie, k.modifie_le AS modifieLe, c.nom AS modifiePar`;
 
+/** Publie les médias utilisés par un contenu publié (sinon les postes auraient des trous). */
+export async function publierMediasDe(pool: { query: (sql: string, v?: unknown[]) => Promise<any> }, ids: string[]): Promise<number> {
+  if (!ids.length) return 0;
+  const r = await pool.query(`UPDATE medias SET publie = 1 WHERE publie = 0 AND id IN (${ids.map(() => '?').join(',')})`, ids);
+  return Number(r.affectedRows ?? 0);
+}
+
 type Corps = z.infer<typeof schemaComposition>;
-const mediasDe = (c: Pick<Corps, 'fond' | 'couches'>) => [...new Set([
+export const mediasDe = (c: Pick<Corps, 'fond' | 'couches'>) => [...new Set([
   ...(c.fond.mediaId ? [c.fond.mediaId] : []),
   ...c.couches.flatMap((k) => (k.genre === 'media' ? [k.mediaId] : [])),
 ])];
@@ -66,12 +75,7 @@ export async function routesCompositions(app: FastifyInstance): Promise<void> {
   const admins = { preHandler: exiger(ctx, 'super_admin', 'admin') };
   const connecte = { preHandler: exiger(ctx) };
 
-  /** Publie les médias utilisés par une scène publiée (sinon les postes auraient des trous). */
-  async function publierMedias(ids: string[]): Promise<number> {
-    if (!ids.length) return 0;
-    const r = await ctx.pool.query(`UPDATE medias SET publie = 1 WHERE publie = 0 AND id IN (${ids.map(() => '?').join(',')})`, ids);
-    return Number(r.affectedRows ?? 0);
-  }
+  const publierMedias = (ids: string[]) => publierMediasDe(ctx.pool, ids);
 
   app.get('/compositions', connecte, async (req) => {
     const u = utilisateur(req);

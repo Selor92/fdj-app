@@ -226,7 +226,7 @@ d('parcours API', () => {
       ],
     };
     expect((await req('PUT', `/compositions/${id}`, etat.user.jeton, scene)).statusCode).toBe(403);
-    expect((await req('PUT', `/compositions/${id}`, etat.admin.jeton, { ...scene, catalogue: 9 })).statusCode).toBe(400);
+    expect((await req('PUT', `/compositions/${id}`, etat.admin.jeton, { ...scene, catalogue: 99 })).statusCode).toBe(400);
     const cree = await req('PUT', `/compositions/${id}`, etat.admin.jeton, scene);
     expect(cree.statusCode).toBe(200);
     expect(cree.json()).toMatchObject({ id, titre: 'Grand jeu', publie: false, mediasPublies: 0 });
@@ -243,6 +243,37 @@ d('parcours API', () => {
     expect((await req('PUT', `/compositions/${id}`, etat.admin.jeton, { ...scene, titre: 'Grand jeu 2' })).json().publie).toBe(true);
     expect((await req('DELETE', `/compositions/${id}`, etat.admin.jeton)).statusCode).toBe(200);
     expect((await get('/compositions', etat.user.jeton)).corps).toEqual([]);
+  });
+
+  it('catalogues et séquences : l’Admin nomme les onglets, prépare une séquence, la publie avec ses scènes', async () => {
+    const req = (method: 'PUT' | 'DELETE', url: string, jeton: string, payload?: unknown) =>
+      app.inject({ method, url, payload: payload as object, headers: { authorization: `Bearer ${jeton}` }, ...ip });
+    expect((await get('/catalogues', etat.user.jeton)).corps).toHaveLength(5);
+    expect((await req('PUT', '/catalogues/1', etat.user.jeton, { nom: 'Loto' })).statusCode).toBe(403);
+    expect((await req('PUT', '/catalogues/1', etat.admin.jeton, { nom: 'Loto' })).json()).toEqual({ numero: 1, nom: 'Loto' });
+    expect((await req('PUT', '/catalogues/6', etat.admin.jeton, { nom: 'Tournée été' })).statusCode).toBe(200);
+    const cats = (await get('/catalogues', etat.user.jeton)).corps as { numero: number; nom: string }[];
+    expect(cats.map((c) => c.nom)).toEqual(['Loto', 'Catalogue 2', 'Catalogue 3', 'Catalogue 4', 'Catalogue 5', 'Tournée été']);
+    // Une scène privée utilisant un média privé, mise dans une séquence publiée.
+    const media = (await app.inject({
+      method: 'POST', url: '/medias?titre=Fond&nom=fond.png', payload: randomBytes(200),
+      headers: { authorization: `Bearer ${etat.admin.jeton}`, 'content-type': 'image/png' }, ...ip,
+    })).json();
+    const sceneId = randomUUID();
+    await req('PUT', `/compositions/${sceneId}`, etat.admin.jeton, { titre: 'Accueil', catalogue: 6, place: 0, fond: { couleur: '#000000', mediaId: media.id }, couches: [] });
+    expect((await req('DELETE', '/catalogues/6', etat.admin.jeton)).statusCode).toBe(409);
+    const seqId = randomUUID();
+    const seq = { titre: 'Ouverture', catalogue: 6, place: 1, boucle: true, elements: [{ id: 'e1', duree: 8, source: { genre: 'composition', compositionId: sceneId } }] };
+    expect((await req('PUT', `/sequences/${seqId}`, etat.admin.jeton, seq)).json()).toMatchObject({ publie: false, scenesPubliees: 0 });
+    expect((await get('/sequences', etat.user.jeton)).corps).toEqual([]);
+    const pub = (await req('PUT', `/sequences/${seqId}`, etat.admin.jeton, { ...seq, publie: true })).json();
+    expect(pub).toMatchObject({ publie: true, scenesPubliees: 1, mediasPublies: 1 });
+    const vue = (await get('/sequences', etat.user.jeton)).corps;
+    expect(vue).toMatchObject([{ id: seqId, titre: 'Ouverture', catalogue: 6, place: 1, boucle: true }]);
+    expect((await get('/compositions', etat.user.jeton)).corps.map((c: { id: string }) => c.id)).toEqual([sceneId]);
+    await req('DELETE', `/sequences/${seqId}`, etat.admin.jeton);
+    await req('DELETE', `/compositions/${sceneId}`, etat.admin.jeton);
+    expect((await req('DELETE', '/catalogues/6', etat.admin.jeton)).statusCode).toBe(200);
   });
 
   it('mises à jour de l’app : le Super Admin dépose et publie, le flux public sert la version', async () => {
@@ -279,6 +310,10 @@ d('parcours API', () => {
     const liste = (await get('/versions', etat.sa.jeton)).corps as { version: string; publiee: boolean }[];
     expect(liste.filter((x) => x.publiee).map((x) => x.version)).toEqual(['0.4.1']);
     expect((await get('/mises-a-jour/latest.yml')).corps).toContain('version: 0.4.1');
+    // Le poste annonce sa version à chaque synchro : le portail voit qu'il est en retard.
+    await app.inject({ method: 'GET', url: '/medias', headers: { authorization: `Bearer ${etat.user.jeton}`, 'user-agent': 'FDJ-Events-Desktop/0.4.0 (win32)' }, ...ip });
+    const poste = ((await get('/postes', etat.admin.jeton)).corps as { id: string; versionApp: string; aJour: boolean; versionPubliee: string }[]).find((x) => x.id === etat.poste.id);
+    expect(poste).toMatchObject({ versionApp: '0.4.0', aJour: false, versionPubliee: '0.4.1' });
   });
 
   it('rotation des jetons de rafraîchissement et détection de réutilisation', async () => {
@@ -329,7 +364,7 @@ d('parcours API', () => {
     const j = await get('/audit?limite=500', etat.sa.jeton);
     expect(j.statut).toBe(200);
     const actions = new Set(j.corps.map((l: { action: string }) => l.action));
-    for (const a of ['compte.creation', 'connexion.mot_de_passe', 'session.ouverte', 'poste.enrolement', 'poste.revocation', 'jeton.rafraichissement', 'compte.modification', 'media.ajout', 'media.modification', 'media.suppression', 'composition.creation', 'composition.publication', 'composition.suppression', 'version.ajout', 'version.publication'])
+    for (const a of ['compte.creation', 'connexion.mot_de_passe', 'session.ouverte', 'poste.enrolement', 'poste.revocation', 'jeton.rafraichissement', 'compte.modification', 'media.ajout', 'media.modification', 'media.suppression', 'composition.creation', 'composition.publication', 'composition.suppression', 'version.ajout', 'version.publication', 'sequence.creation', 'sequence.publication', 'catalogue.modification'])
       expect(actions).toContain(a);
     expect((await get('/audit/verification', etat.sa.jeton)).corps.intact).toBe(true);
     // Une modification a posteriori est détectée.

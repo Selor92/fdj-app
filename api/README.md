@@ -12,6 +12,7 @@ Node.js 24 + TypeScript (Fastify), base MariaDB, stockage S3 Garage. Servie derr
 - Protection contre la force brute : 10 échecs → compte bloqué 15 min, limite de débit par IP.
 
 - **Scènes partagées** : les Admins préparent des scènes (fond + couches) dans l'app desktop ; une scène publiée arrive sur tous les postes, avec ses médias.
+- **Version des postes** : chaque synchro d'un poste met à jour la version de l'app installée ; l'onglet Postes du portail signale les postes en retard sur la version publiée.
 - **Mises à jour de l'app** : un Super Admin dépose l'installateur dans le portail (onglet « Versions de l'app ») et le publie ; les postes l'installent seuls.
 - **Médiathèque** : les Admins ajoutent images, vidéos et sons (4 Go max, stockés dans Garage), puis les publient. Les postes téléchargent les médias publiés ; un User ne voit que ceux-là.
 
@@ -40,6 +41,8 @@ Node.js 24 + TypeScript (Fastify), base MariaDB, stockage S3 Garage. Servie derr
 | GET | `/medias/:id/fichier` | connecté (User : publiés seulement) |
 | GET | `/compositions` (scènes de l'équipe ; Users : publiées seulement) | connecté |
 | PUT | `/compositions/:id` `{titre, catalogue, place, fond, couches, publie?}` (publier une scène publie aussi ses médias) ; DELETE `/compositions/:id` | Admin, Super Admin |
+| GET | `/catalogues` (onglets du plateau) ; GET `/sequences` (Users : publiées) | connecté |
+| PUT/DELETE | `/catalogues/:numero` `{nom}` (supprimer : onglet vide) ; PUT/DELETE `/sequences/:id` (publier une séquence publie ses scènes et médias) | Admin, Super Admin |
 | GET | `/versions` ; POST `/versions?version=1.2.3&notes=…` (installateur .exe en corps) ; PATCH `/versions/:id` `{publiee?, notes?}` ; DELETE | Super Admin |
 | GET | `/mises-a-jour/latest.yml`, `/mises-a-jour/<installateur>.exe` (version publiée, lue par electron-updater) | public |
 | GET | `/audit` | Admin, Super Admin |

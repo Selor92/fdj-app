@@ -1,6 +1,6 @@
 // Règles des scènes par couches, sans dépendance à Electron ni au DOM (testées à part).
 import {
-  NB_CATALOGUES, STYLE_COUCHE_TEXTE_DEFAUT,
+  STYLE_COUCHE_TEXTE_DEFAUT,
   type Composition, type CoucheTexte, type Playlist, type Texte,
 } from './types.js';
 
@@ -37,7 +37,14 @@ export function cadrePleinEcran(l: number, h: number) {
   return cadrePourMedia(l, h, 1);
 }
 
-export function premiereCaseLibre(compositions: Composition[], catalogue: number): number {
+/** Ce qui occupe une case du plateau (scène ou séquence). */
+export interface Case {
+  id: string;
+  catalogue: number;
+  place: number;
+}
+
+export function premiereCaseLibre(compositions: Case[], catalogue: number): number {
   const prises = new Set(compositions.filter((c) => c.catalogue === catalogue).map((c) => c.place));
   let i = 0;
   while (prises.has(i)) i++;
@@ -49,14 +56,14 @@ export function premiereCaseLibre(compositions: Composition[], catalogue: number
  * de la scène déplacée (échange), ou la première case libre si on change de catalogue.
  * Renvoie les scènes modifiées.
  */
-export function deplacerSurPlateau(compositions: Composition[], id: string, catalogue: number, place: number | null): Composition[] {
+export function deplacerSurPlateau<T extends Case>(compositions: T[], id: string, catalogue: number, place: number | null): T[] {
   const c = compositions.find((x) => x.id === id);
   if (!c) return [];
   const autres = compositions.filter((x) => x.id !== id);
   const cible = place ?? premiereCaseLibre(autres, catalogue);
   if (c.catalogue === catalogue && c.place === cible) return [];
   const occupante = autres.find((x) => x.catalogue === catalogue && x.place === cible);
-  const modifiees: Composition[] = [{ ...c, catalogue, place: cible }];
+  const modifiees: T[] = [{ ...c, catalogue, place: cible }];
   if (occupante) {
     if (c.catalogue === catalogue) modifiees.push({ ...occupante, place: c.place });
     else {
@@ -105,6 +112,10 @@ export function migrerPlaylists(playlists: Playlist[]): { playlists: Playlist[];
   return { playlists: res, modifiee };
 }
 
+export const MAX_CATALOGUES = 50;
+
 export function catalogueValide(n: number): number {
-  return Math.min(NB_CATALOGUES, Math.max(1, Math.round(n) || 1));
+  return Math.min(MAX_CATALOGUES, Math.max(1, Math.round(n) || 1));
 }
+
+export const CATALOGUES_DEFAUT = [1, 2, 3, 4, 5].map((numero) => ({ numero, nom: `Catalogue ${numero}` }));
