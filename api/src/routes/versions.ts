@@ -144,6 +144,21 @@ export async function routesVersions(app: FastifyInstance): Promise<void> {
     return latestYml(v);
   });
 
+  // Pour le bouton « Télécharger l'app desktop » du portail (public, comme le reste du flux).
+  app.get('/mises-a-jour/derniere', async (_req, rep) => {
+    const v = await publiee();
+    rep.header('Cache-Control', 'no-store');
+    if (!v) return { version: null };
+    return { version: v.version, fichier: v.nomFichier, taille: v.taille, url: `/mises-a-jour/${encodeURIComponent(v.nomFichier)}` };
+  });
+
+  // Lien court à donner aux gens : renvoie vers l'installateur publié.
+  app.get('/telecharger', async (_req, rep) => {
+    const v = await publiee();
+    if (!v) throw introuvable('Aucune version de l’app n’est publiée pour le moment.');
+    return rep.redirect(`/mises-a-jour/${encodeURIComponent(v.nomFichier)}`, 302);
+  });
+
   app.get('/mises-a-jour/:fichier', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, rep) => {
     const { fichier } = z.object({ fichier: z.string().max(255) }).parse(req.params);
     const v = await publiee();

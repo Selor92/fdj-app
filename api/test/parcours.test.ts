@@ -283,6 +283,8 @@ d('parcours API', () => {
       headers: { authorization: `Bearer ${jeton}`, 'content-type': 'application/octet-stream' }, ...ip,
     });
     expect((await get('/mises-a-jour/latest.yml')).statut).toBe(404);
+    expect((await get('/mises-a-jour/derniere')).corps).toEqual({ version: null });
+    expect((await get('/telecharger')).statut).toBe(404);
     expect((await depot(etat.admin.jeton, '0.4.0')).statusCode).toBe(403);
     expect((await depot(etat.sa.jeton, 'quatre')).statusCode).toBe(400);
     expect((await depot(etat.sa.jeton, '0.4.0', Buffer.from('PK pas un exe'))).statusCode).toBe(400);
@@ -310,6 +312,11 @@ d('parcours API', () => {
     const liste = (await get('/versions', etat.sa.jeton)).corps as { version: string; publiee: boolean }[];
     expect(liste.filter((x) => x.publiee).map((x) => x.version)).toEqual(['0.4.1']);
     expect((await get('/mises-a-jour/latest.yml')).corps).toContain('version: 0.4.1');
+    // Bouton « Télécharger l'app desktop » du portail : public, pointe sur la version publiée.
+    expect((await get('/mises-a-jour/derniere')).corps).toMatchObject({ version: '0.4.1', fichier: 'FDJ-Events-0.4.1-installation.exe', url: '/mises-a-jour/FDJ-Events-0.4.1-installation.exe' });
+    const redir = await app.inject({ method: 'GET', url: '/telecharger', ...ip });
+    expect(redir.statusCode).toBe(302);
+    expect(redir.headers.location).toBe('/mises-a-jour/FDJ-Events-0.4.1-installation.exe');
     // Le poste annonce sa version à chaque synchro : le portail voit qu'il est en retard.
     await app.inject({ method: 'GET', url: '/medias', headers: { authorization: `Bearer ${etat.user.jeton}`, 'user-agent': 'FDJ-Events-Desktop/0.4.0 (win32)' }, ...ip });
     const poste = ((await get('/postes', etat.admin.jeton)).corps as { id: string; versionApp: string; aJour: boolean; versionPubliee: string }[]).find((x) => x.id === etat.poste.id);

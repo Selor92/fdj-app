@@ -202,6 +202,23 @@ async function utiliserPasskey(options) {
 
 // ---------- Connexion ----------
 
+/** Lien « Télécharger l'app desktop » vers la dernière version publiée (rempli dès que le serveur répond). */
+function boutonTelecharger(classe = '') {
+  const lien = h('a', { class: `bouton-lien ${classe}`.trim(), href: '/telecharger', hidden: true }, 'Télécharger l’app desktop');
+  fetch('/mises-a-jour/derniere', { cache: 'no-store' })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((v) => {
+      if (!v?.version) return;
+      lien.href = v.url;
+      lien.setAttribute('download', v.fichier);
+      lien.title = `FDJ Events ${v.version} pour Windows (${tailleLisible(v.taille)})`;
+      lien.textContent = `Télécharger l’app desktop · ${v.version}`;
+      lien.hidden = false;
+    })
+    .catch(() => { /* pas de version publiée : pas de bouton */ });
+  return lien;
+}
+
 function cadreConnexion(...contenu) {
   return h('div', { class: 'centre' }, h('div', { class: 'boite' }, h('div', { class: 'marque' }, 'FDJ Events · Administration'), ...contenu));
 }
@@ -222,7 +239,7 @@ function ecranConnexion(info) {
     if (r.etape === 'mfa') ecranVerificationMfa(r);
     else ecranEnrolementMfa(r.jetonMfa);
   });
-  afficher(cadreConnexion(form));
+  afficher(cadreConnexion(form, h('div', { class: 'telechargement' }, boutonTelecharger('secondaire'))));
 }
 
 function ecranVerificationMfa({ jetonMfa, methodes }) {
@@ -376,7 +393,7 @@ function ecranPrincipal() {
     h('header', { class: 'barre' },
       h('div', { class: 'marque' }, 'FDJ Events'),
       nav,
-      h('div', { class: 'qui' }, h('span', {}, etat.moi.nom), pastille(ROLES[etat.moi.role], `role-${etat.moi.role}`), deconnexion)),
+      h('div', { class: 'qui' }, boutonTelecharger('petit secondaire'), h('span', {}, etat.moi.nom), pastille(ROLES[etat.moi.role], `role-${etat.moi.role}`), deconnexion)),
     zone,
   );
   const vues = { comptes: vueComptes, medias: vueMedias, postes: vuePostes, journal: vueJournal, versions: vueVersions, moi: vueMoi };
