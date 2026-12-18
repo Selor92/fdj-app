@@ -74,6 +74,14 @@ d('parcours API', () => {
 
   const etat: Record<string, any> = {};
 
+  it('sert le portail avec une politique de sécurité stricte', async () => {
+    const r = await app.inject({ method: 'GET', url: '/' });
+    expect(r.statusCode).toBe(200);
+    expect(r.body).toContain('/portail/app.js');
+    expect(r.headers['content-security-policy']).toContain("script-src 'self'");
+    expect((await app.inject({ method: 'GET', url: '/portail/app.js' })).statusCode).toBe(200);
+  });
+
   it('répond à /sante', async () => {
     expect((await get('/sante')).corps).toBe('ok');
     expect((await get('/sante/detail')).corps).toEqual({ base: 'ok', stockage: 'non_configure' });
@@ -85,6 +93,7 @@ d('parcours API', () => {
     const c = await post('/auth/connexion', { email: 'anthony@exemple.fr', motDePasse: sa.motDePasseTemporaire });
     const init = await post('/mfa/totp/initier', { jetonMfa: c.corps.jetonMfa });
     expect(init.corps.uri).toMatch(/^otpauth:\/\/totp\//);
+    expect(init.corps.qr).toMatch(/^data:image\/svg\+xml;base64,/);
     expect((await post('/mfa/totp/activer', { jetonMfa: c.corps.jetonMfa, code: '000000' })).statut).toBe(401);
     const act = await post('/mfa/totp/activer', { jetonMfa: c.corps.jetonMfa, code: code(init.corps.secret) });
     expect(act.statut).toBe(200);
